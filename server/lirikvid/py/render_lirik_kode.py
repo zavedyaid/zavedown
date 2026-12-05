@@ -145,7 +145,7 @@ def build(lyr, title, dots=False, plain=False):
     (tanpa `const ... = "..."`), jadi yang kebaca lirik, bukan kode palsu."""
     gaps = [lyr[i + 1][0] - lyr[i][0] for i in range(len(lyr) - 1)]
     gap = (sum(gaps) / len(gaps)) if gaps else 1.4
-    L = [dict(pre=[('// ' + title, COM)], text='', suf=[], t0=-1, td=0)]
+    L = [dict(pre=[(title, COM) if plain else ('// ' + title, COM)], text='', suf=[], t0=-1, td=0)]
     if not plain:
         L.append(dict(pre=[('async ', KW), ('function ', KW), ('lirik', FN), ('() {', PU)], text='', suf=[], t0=-1, td=0))
     for i, (t, tx) in enumerate(lyr):

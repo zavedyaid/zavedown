@@ -42,7 +42,7 @@ class _LirikVidScreenState extends State<LirikVidScreen> {
   String _style = 'oled';
   String _quality = 'p720';
   int _fps = 30;
-  bool _dots = false;
+  bool _dots = true;
   bool _plain = true;
   bool _watermark = true;
   bool _threeD = false;
