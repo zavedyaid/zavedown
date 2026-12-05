@@ -43,6 +43,7 @@ class _LirikVidScreenState extends State<LirikVidScreen> {
   String _quality = 'p720';
   int _fps = 30;
   bool _dots = false;
+  bool _plain = true;
   bool _watermark = true;
   bool _threeD = false;
 
@@ -245,6 +246,7 @@ class _LirikVidScreenState extends State<LirikVidScreen> {
         fps: _fps,
         style: _style,
         dots: _dots,
+        plain: _plain,
         watermark: _watermark ? 'ZaveDyaID' : '',
         engine: _threeD ? 'vscode3d' : 'kode2d',
         title: found.title,
@@ -761,6 +763,8 @@ class _LirikVidScreenState extends State<LirikVidScreen> {
             spacing: 6,
             runSpacing: 6,
             children: [
+              _chip('LIRIK POLOS', _plain, () => setState(() => _plain = true)),
+              _chip('KODE', !_plain, () => setState(() => _plain = false)),
               _chip('DO.YOU.THINK', _dots, () => setState(() => _dots = !_dots)),
               _chip('WATERMARK', _watermark, () => setState(() => _watermark = !_watermark)),
             ],
