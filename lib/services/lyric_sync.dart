@@ -65,6 +65,22 @@ List<LyricLine> parseLyrics(String text, {double? duration}) {
   return [for (var i = 0; i < plain.length; i++) LyricLine(i * per, plain[i])];
 }
 
+/// Baris lirik yang sedang berbunyi di detik [pos] (null kalau belum masuk).
+///
+/// Dipakai preview lagu: begitu audio digeser/di-skip, baris yang tampil ikut
+/// baris pada posisi baru, bukan baris pertama lagu.
+LyricLine? activeLyricLine(List<LyricLine> lines, double pos) {
+  LyricLine? hit;
+  for (final line in lines) {
+    if (line.key <= pos + 0.05) {
+      hit = line;
+    } else {
+      break;
+    }
+  }
+  return hit;
+}
+
 /// Buang entri dengan waktu sama (LRC sering punya terjemahan dobel).
 List<LyricLine> _dedupe(List<LyricLine> lines) {
   final out = <LyricLine>[];

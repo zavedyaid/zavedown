@@ -59,6 +59,8 @@ class _LyricStudioScreenState extends State<LyricStudioScreen> {
   final _searchCtl = TextEditingController();
   final _introCtl = TextEditingController();
   final _outroCtl = TextEditingController(text: '© ZaveDown');
+  /// Judul masih ikut judul lagu (user belum mengetik judul sendiri).
+  bool _titleAuto = true;
 
   List<LyricEngine> _engines = const [];
   String _engineId = '';
@@ -444,10 +446,14 @@ class _LyricStudioScreenState extends State<LyricStudioScreen> {
           _clipStart = guess.toDouble();
           _startCtl.text = guess.toString();
         }
-        if (_title.text.trim().isEmpty || _title.text == 'lirik') {
+        // Judul & nama file selalu sama dengan lagu yang dipilih. Selama user
+        // belum mengedit judul, judul lagu lama diganti (dulu judul lagu
+        // pertama tertinggal saat ganti lagu).
+        if (_titleAuto) {
           final t = track.title.trim();
           if (t.isNotEmpty) {
             _title.text = t.length > 40 ? t.substring(0, 40) : t;
+            _titleAuto = true;
           }
         }
         _endCtl.text = (_clipStart + _clip).toStringAsFixed(1);
@@ -514,7 +520,9 @@ class _LyricStudioScreenState extends State<LyricStudioScreen> {
   Future<void> _switchCaption(LyricCaption cap) async {
     final track = _track;
     if (track == null || _busy) return;
-    if (cap.lang == track.captionLang) return;
+    final base = cap.base.isEmpty ? cap.lang : cap.base;
+    final sameLang = base == track.captionLang;
+    if (sameLang && cap.translated == track.translated) return;
     setState(() {
       _detecting = true;
       _error = null;
@@ -524,7 +532,11 @@ class _LyricStudioScreenState extends State<LyricStudioScreen> {
       if (!mounted) return;
       if (lines.isEmpty) throw HttpError('Caption ${cap.lang} kosong.');
       setState(() {
-        _track = track.copyWith(captionLang: cap.lang, lines: lines);
+        _track = track.copyWith(
+          captionLang: base,
+          translated: cap.translated,
+          lines: lines,
+        );
         _lyrics.text = formatLrc(lines);
         _trackInfo =
             '${track.title} · ${track.duration.round()}s · lirik: ${cap.label}';
@@ -650,9 +662,15 @@ class _LyricStudioScreenState extends State<LyricStudioScreen> {
           .timeout(const Duration(minutes: 2));
       if (res.statusCode != 200)
         throw HttpError('Unduh gagal (${res.statusCode})');
-      final file = await _target(
-        'lirik-${DateTime.now().millisecondsSinceEpoch}.mp4',
-      );
+      // Nama file = judul yang tampil di video ("judul dan nama file harus sama").
+      final name = lyricFileName(_title.text);
+      var file = await _target(name);
+      if (await file.exists()) {
+        final dot = name.lastIndexOf('.');
+        file = await _target(
+          '${name.substring(0, dot)} ${DateTime.now().millisecondsSinceEpoch}.mp4',
+        );
+      }
       final sink = file.openWrite();
       var received = 0;
       final total = res.contentLength ?? 0;
@@ -1022,6 +1040,9 @@ class _LyricStudioScreenState extends State<LyricStudioScreen> {
     final inWindow = lines
         .where((l) => l.key >= _clipStart && l.key <= _clipStart + _clip)
         .length;
+    // Baris yang sedang berbunyi di posisi preview — ikut berubah saat audio
+    // digeser / di-skip, bukan selalu baris pertama lagu.
+    final nowLine = activeLyricLine(lines, _previewPos);
     final isCinema = _engine?.isEnrai ?? false;
     final clip = isCinema
         ? _options.cinemaMax
@@ -1184,6 +1205,22 @@ class _LyricStudioScreenState extends State<LyricStudioScreen> {
                         _seekPreview(v);
                       },
                     ),
+                  if (lines.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 2, bottom: 2),
+                      child: Text(
+                        nowLine == null
+                            ? '♪ ${_previewPos.toStringAsFixed(1)}s — belum masuk lirik'
+                            : '♪ ${nowLine.value}',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          height: 1.3,
+                          color: line,
+                        ),
+                      ),
+                    ),
                   const SizedBox(height: 6),
                   Row(
                     children: [
@@ -1254,9 +1291,12 @@ class _LyricStudioScreenState extends State<LyricStudioScreen> {
         TextField(
           controller: _title,
           enabled: !_busy,
+          maxLength: 40,
+          onChanged: (_) => _titleAuto = false,
           style: TextStyle(fontSize: 13, color: line),
           decoration: InputDecoration(
             labelText: 'Judul / nama file',
+            counterText: '',
             labelStyle: TextStyle(fontSize: 12, color: sub),
             border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
             isDense: true,

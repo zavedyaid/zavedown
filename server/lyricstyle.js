@@ -43,6 +43,17 @@ function canonEngine(x) {
   return ['kode', 'sinema', 'cepat'].includes(k) ? k : 'cepat';
 }
 
+// Judul -> nama file yang sama persis (dibersihkan dari karakter terlarang).
+function fileSafeName(title) {
+  return String(title || 'lirik')
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/[\\/:*?"<>|]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 70)
+    .replace(/[. ]+$/, '') || 'lirik';
+}
+
 // ── katalog ────────────────────────────────────────────────────────────────
 const VARIANTS = JSON.parse(fs.readFileSync(path.join(ENGINES_DIR, 'lytune', 'variants.json'), 'utf8'));
 const THEMES = JSON.parse(fs.readFileSync(path.join(ENGINES_DIR, 'lytune', 'themes.json'), 'utf8'));
@@ -191,7 +202,7 @@ function captionLines(text) {
     const gap = nxt ? nxt.t - w.t : 99;
     const txt = cur.text.trim();
     if (!nxt || gap > 1.1 || txt.length > 42 || (txt.length > 16 && /[.,!?]$/.test(txt))) {
-      const cleanText = txt.replace(/\[[^\]]*\]/g, '').replace(/[♪♫]/g, '').replace(/\s+/g, ' ').trim();
+      const cleanText = stripCaptionTags(txt);
       if (cleanText) lines.push({ t: Math.round(cur.t * 100) / 100, text: cleanText });
       cur = null;
     }
@@ -199,13 +210,117 @@ function captionLines(text) {
   return lines;
 }
 
-// pilih caption: bahasa asli lagu -> manual -> otomatis
+// ── caption YouTube: json3, VTT, atau HLS timedtext ────────────────────────
+// yt-dlp memberi beberapa bentuk track:
+//   subtitles            -> subtitle "resmi" (kadang sebenarnya auto-translate)
+//   automatic_captions   -> ASR (bahasa asli) + puluhan hasil terjemahan (tlang)
+// Terjemahan otomatis berbahasa lain itulah yang dulu kepilih lalu liriknya
+// ngawur ("He deals a cost"), jadi sekarang trek terjemahan ditandai dan
+// TIDAK PERNAH dipilih otomatis — cuma kalau user minta bahasanya eksplisit.
+
+function captionKind(lang, url) {
+  const raw = String(url || '');
+  const u = raw.replace(/%3D/gi, '=').replace(/%26/gi, '&');
+  return {
+    // kunci `en-nP7-2PuUl7o` / `tlang=...` = hasil terjemahan mesin
+    translated: /[?&]tlang=/.test(u) || /^[a-z]{2,3}-[A-Za-z0-9-]{5,}$/.test(String(lang || '')),
+    // caps=asr / kind=asr / hls_timedtext = dibuat otomatis dari audio
+    machine: /[?&]caps=asr/.test(u) || /[?&]kind=asr/.test(u) || /hls_timedtext/.test(raw),
+    base: String(lang || '').split('-')[0].toLowerCase(),
+  };
+}
+
+function stripCaptionTags(s) {
+  return String(s || '')
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/[♪♫]/g, ' ')
+    .replace(/\[[^\]]*\]/g, ' ')   // [Music], [FOOT STEPS], [Applause]
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+// Transkrip ASR YouTube sering ALL CAPS -> "HE DEALS THE CARDS" jadi kalimat biasa.
+function sentenceCase(text) {
+  const letters = text.replace(/[^A-Za-z]/g, '');
+  if (letters.length < 8) return text;
+  const upper = (text.match(/[A-Z]/g) || []).length;
+  if (upper / letters.length < 0.8) return text;
+  const low = text.toLowerCase();
+  return low.charAt(0).toUpperCase() + low.slice(1);
+}
+
+function dedupeLines(lines) {
+  const out = [];
+  for (const l of lines) {
+    const prev = out[out.length - 1];
+    if (prev && Math.abs(prev.t - l.t) < 0.01 && prev.text === l.text) continue;
+    out.push(l);
+  }
+  return out;
+}
+
+// WebVTT -> baris bertimestamp (timedtext HLS mengirim VTT, bukan json3).
+const VTT_STAMP = /^(?:(\d{1,2}):)?(\d{1,2}):(\d{2})\.(\d{3})\s*-->/;
+function vttLines(text) {
+  const out = [];
+  const body = String(text || '').replace(/\r/g, '');
+  if (!/^WEBVTT/.test(body.trim())) return out;
+  for (const block of body.split(/\n{2,}/)) {
+    const lines = block.split('\n').filter((l) => l.trim());
+    let stamp = null;
+    let idx = 0;
+    for (let i = 0; i < lines.length; i++) {
+      const m = VTT_STAMP.exec(lines[i].trim());
+      if (!m) continue;
+      stamp = Number(m[1] || 0) * 3600 + Number(m[2]) * 60 + Number(m[3]) + Number(m[4]) / 1000;
+      idx = i + 1;
+      break;
+    }
+    if (stamp == null) continue;
+    const clean = sentenceCase(stripCaptionTags(lines.slice(idx).join(' ')));
+    if (!clean) continue;
+    out.push({ t: Math.round(stamp * 100) / 100, text: clean });
+  }
+  return out;
+}
+
+async function fetchText(url) {
+  try {
+    const r = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0' }, redirect: 'follow' });
+    if (!r.ok) return '';
+    return await r.text();
+  } catch { return ''; }
+}
+
+async function fetchCaption(url) {
+  const text = await fetchText(url);
+  if (!text) return [];
+  // HLS timedtext: playlist -> URL VTT bertanda tangan (biasanya satu segmen).
+  if (/^#EXTM3U/.test(text.trim()) || /\.m3u8(\?|$)/.test(url)) {
+    const segs = text.split('\n').map((s) => s.trim()).filter((s) => /^https?:\/\//.test(s));
+    let out = [];
+    for (const seg of segs.slice(0, 60)) out = out.concat(vttLines(await fetchText(seg)));
+    return dedupeLines(out);
+  }
+  if (/^WEBVTT/.test(text.trim()) || /fmt=vtt/.test(url)) return dedupeLines(vttLines(text));
+  return captionLines(text);
+}
+
+// daftar caption yang tersedia, lengkap dengan penanda terjemahan
 function captionOptions(meta) {
   const out = [];
-  const add = (map, manual) => {
+  const seen = new Set();
+  const add = (map, fromSubtitles) => {
     for (const [lang, list] of Object.entries(map || {})) {
-      const item = (list || []).find((x) => x.ext === 'json3') || (list || [])[0];
-      if (item && item.url) out.push({ lang, manual, url: item.url });
+      const items = (list || []).filter((x) => x && x.url);
+      const item = items.find((x) => x.ext === 'json3') || items.find((x) => x.ext === 'vtt')
+        || items.find((x) => /hls_timedtext|manifest\.googlevideo|\.m3u8/.test(x.url)) || items[0];
+      if (!item) continue;
+      const key = lang + '|' + item.url.slice(0, 60);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const k = captionKind(lang, item.url);
+      out.push({ lang, base: k.base, manual: Boolean(fromSubtitles) && !k.machine, translated: k.translated, url: item.url });
     }
   };
   add(meta.subtitles, true);
@@ -213,24 +328,41 @@ function captionOptions(meta) {
   return out;
 }
 
-function pickCaption(options, lang) {
-  if (!options.length) return null;
-  const pref = [];
-  if (lang) pref.push(String(lang).toLowerCase());
-  for (const l of ['id', 'en', 'ms']) if (!pref.includes(l)) pref.push(l);
-  for (const l of pref) {
-    const manual = options.find((o) => o.lang.toLowerCase() === l && o.manual);
-    if (manual) return manual;
-    const auto = options.find((o) => o.lang.toLowerCase() === l);
-    if (auto) return auto;
-  }
-  return options.find((o) => o.manual) || options[0];
+// Bahasa asli video. Metadata YouTube tidak bisa dipercaya (video lagu
+// Indonesia sering ditandai "en"), jadi bahasa yang benar-benar terdengar
+// (deteksi whisper) yang dipakai; tebakan regional jw/su tetap dipetakan ke id.
+function normLang(l) {
+  const s = String(l || '').toLowerCase().split('-')[0];
+  return s === 'jw' || s === 'su' ? 'id' : s;
 }
 
-async function fetchCaption(url) {
-  const res = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0' } });
-  if (!res.ok) return [];
-  return captionLines(await res.text());
+function originalLangOf(meta, options, audioLang) {
+  const heard = normLang(audioLang);
+  const declared = normLang(meta.language);
+  const natural = [...new Set(options.filter((o) => !o.translated).map((o) => o.base).filter(Boolean))];
+  if (heard) return heard;
+  if (declared && natural.includes(declared)) return declared;
+  if (natural.length === 1) return natural[0];
+  return declared || natural[0] || null;
+}
+
+// Pilih caption: bahasa asli saja (resmi -> otomatis). Terjemahan mesin cuma
+// dipakai kalau user memintanya secara eksplisit lewat `lang`.
+function pickCaption(options, wanted, original) {
+  if (!options.length) return null;
+  const base = (v) => String(v || '').split('-')[0].toLowerCase();
+  const rank = (o) => (o.translated ? 4 : 0) + (o.manual ? 0 : 1);
+  const w = base(wanted);
+  if (w) {
+    const same = options.filter((o) => o.base === w);
+    if (same.length) return same.sort((a, b) => rank(a) - rank(b))[0];
+  }
+  const orig = base(original);
+  if (orig) {
+    const same = options.filter((o) => o.base === orig && !o.translated);
+    if (same.length) return same.sort((a, b) => rank(a) - rank(b))[0];
+  }
+  return null; // tidak ada caption bahasa asli -> whisper dari audionya
 }
 
 async function detectLang(file) {
@@ -662,20 +794,28 @@ async function handle(req, res, url) {
       const info = await probe(file);
       if (!info || !info.duration) { fs.rmSync(dir, { recursive: true, force: true }); json(res, 422, { error: 'audio tidak bisa dibaca' }); return true; }
       const options = captionOptions(meta);
-      // Deteksi bahasa cuma dipakai untuk memilih bahasa caption. Kalau video
-      // memang tidak punya caption, whisper sudah mendeteksi bahasanya sendiri,
-      // jadi langkah ini dibuang (hemat ~5 detik).
-      const lang = options.length ? await detectLang(file) : null;
-      const chosen = pickCaption(options, body.lang || lang);
-      let lines = [], source = 'none', captionLang = null;
-      // Bahasa yang benar-benar dipakai lirik ini. `lang` di atas hanya tebakan
-      // untuk memilih caption; whisper bisa menebak 'ja' padahal lagunya
-      // Indonesia, jadi jangan laporkan tebakan itu sebagai hasil.
+      // Bahasa asli = bahasa yang terdengar di audio (whisper, 30 detik), bukan
+      // metadata YouTube yang sering salah. Caption terjemahan bahasa lain
+      // tidak pernah dipilih otomatis.
+      const audioLang = options.length ? await detectLang(file) : null;
+      const origLang = originalLangOf(meta, options, audioLang);
+      const wanted = body.lang ? String(body.lang).toLowerCase() : '';
+      const guessed = wanted || origLang;
+      const chosen = pickCaption(options, wanted, origLang || guessed);
+      let lines = [], source = 'none', captionLang = null, translated = false;
+      // Bahasa yang benar-benar dipakai lirik ini. `guessed` hanya hint untuk
+      // memilih caption; whisper bisa menebak 'ja' padahal lagunya Indonesia,
+      // jadi jangan laporkan tebakan itu sebagai hasil.
       let usedLang = null;
       let lyricsWindow = null;
       if (chosen) {
         try { lines = await fetchCaption(chosen.url); } catch { lines = []; }
-        if (lines.length) { source = chosen.manual ? 'caption' : 'auto-caption'; captionLang = chosen.lang; usedLang = chosen.lang; }
+        if (lines.length) {
+          source = chosen.manual ? 'caption' : 'auto-caption';
+          captionLang = chosen.base || chosen.lang;
+          usedLang = captionLang;
+          translated = Boolean(chosen.translated);
+        }
       }
       if (!lines.length && body.transcribe !== false) {
         const total = Number(info.duration) || 0;
@@ -685,7 +825,8 @@ async function handle(req, res, url) {
         const asked = Number(body.start);
         const winStart = Math.max(0, Math.min(total, asked > 0 ? asked : Math.min(90, Math.round(total * 0.15 * 10) / 10)));
         const winLen = Math.min(120, Math.max(30, Number(body.duration) > 0 ? Number(body.duration) : 80));
-        const cacheFile = path.join(LYRICS_CACHE, `${ytKeyOf(target)}-${winStart}-${winLen}.json`);
+        // `v2` + bahasa: entri cache lama (hasil caption terjemahan) tidak dipakai lagi.
+        const cacheFile = path.join(LYRICS_CACHE, `${ytKeyOf(target)}-v2-${winStart}-${winLen}-${(body.lang || origLang || 'auto').toLowerCase()}.json`);
         let cached = null;
         try { cached = JSON.parse(fs.readFileSync(cacheFile, 'utf8')); } catch { /* belum ada */ }
         if (cached && Array.isArray(cached.lines) && cached.lines.length) {
@@ -694,7 +835,7 @@ async function handle(req, res, url) {
           usedLang = captionLang;
           source = 'cache';
         } else {
-          const t = await transcribe(file, { start: winStart, duration: Math.min(winLen, Math.max(5, total - winStart)), lang: body.lang || '' });
+          const t = await transcribe(file, { start: winStart, duration: Math.min(winLen, Math.max(5, total - winStart)), lang: body.lang || origLang || '' });
           // whisper mengembalikan waktu relatif ke awal jendela -> geser ke waktu lagu
           lines = (t.lines || []).map((l) => ({ t: Math.round((Number(l.t) + winStart) * 100) / 100, text: String(l.text) }));
           captionLang = t.language || null;
@@ -710,15 +851,15 @@ async function handle(req, res, url) {
         lyricsWindow = { start: winStart, duration: winLen };
       }
       fs.writeFileSync(path.join(dir, 'meta.json'), JSON.stringify({
-        ytUrl: target, title: meta.title, duration: info.duration, language: lang,
-        captions: options.map((o) => ({ lang: o.lang, manual: o.manual, url: o.url })),
+        ytUrl: target, title: meta.title, duration: info.duration, language: origLang || guessed || null,
+        captions: options.map((o) => ({ lang: o.lang, base: o.base, manual: o.manual, translated: o.translated, url: o.url })),
       }));
       json(res, 200, {
         audio: id,
         title: String(meta.title || '').slice(0, 120),
         duration: Math.round(info.duration * 100) / 100,
-        lines, source, captionLang, language: usedLang || lang, lyricsWindow,
-        captions: options.map((o) => ({ lang: o.lang, manual: o.manual })),
+        lines, source, captionLang, language: usedLang || origLang || null, translated, lyricsWindow,
+        captions: options.map((o) => ({ lang: o.lang, base: o.base, manual: o.manual, translated: o.translated, original: !o.translated && o.base === origLang })),
         bytes: fs.statSync(file).size,
         stream: '/lyricstyle/api/audio?id=' + id,
       });
@@ -738,22 +879,32 @@ async function handle(req, res, url) {
     const metaFile = path.join(dir, 'meta.json');
     if (!/^[A-Z0-9]{6,12}$/.test(id) || !fs.existsSync(metaFile)) { json(res, 404, { error: 'audio tidak ada' }); return true; }
     let meta = JSON.parse(fs.readFileSync(metaFile, 'utf8'));
-    let wanted = String(body.lang || '').toLowerCase();
-    let hit = meta.captions.find((c) => c.lang.toLowerCase() === wanted && c.manual) || meta.captions.find((c) => c.lang.toLowerCase() === wanted);
+    const wanted = String(body.lang || '').toLowerCase();
+    const base = wanted.split('-')[0];
+    // Utamakan trek bahasa asli yang tidak diterjemahkan; terjemahan mesin
+    // hanya dipakai kalau user memang memilih kode bahasanya.
+    const pick = (list) => list.find((c) => String(c.lang).toLowerCase() === wanted && c.manual && !c.translated)
+      || list.find((c) => String(c.lang).toLowerCase() === wanted && !c.translated)
+      || list.find((c) => String(c.lang).toLowerCase() === wanted)
+      || list.find((c) => c.base === base && !c.translated);
+    let hit = pick(meta.captions || []);
     let lines = [];
     if (hit) { try { lines = await fetchCaption(hit.url); } catch { lines = []; } }
     if (!lines.length && meta.ytUrl) {
       // URL caption kedaluwarsa -> ambil metadata baru sekali
       try {
         const fresh = await ytInfo(meta.ytUrl);
-        meta = { ...meta, captions: captionOptions(fresh).map((o) => ({ lang: o.lang, manual: o.manual, url: o.url })) };
+        meta = { ...meta, captions: captionOptions(fresh).map((o) => ({ lang: o.lang, base: o.base, manual: o.manual, translated: o.translated, url: o.url })) };
         fs.writeFileSync(metaFile, JSON.stringify(meta));
-        hit = meta.captions.find((c) => c.lang.toLowerCase() === wanted && c.manual) || meta.captions.find((c) => c.lang.toLowerCase() === wanted);
+        hit = pick(meta.captions);
         if (hit) lines = await fetchCaption(hit.url);
       } catch { /* biarkan kosong */ }
     }
     if (!lines.length) { json(res, 404, { error: 'caption bahasa itu tidak ada' }); return true; }
-    json(res, 200, { audio: id, captionLang: hit.lang, lines, source: hit.manual ? 'caption' : 'auto-caption' });
+    json(res, 200, {
+      audio: id, captionLang: hit.base || hit.lang, translated: Boolean(hit.translated), lines,
+      source: hit.manual ? 'caption' : 'auto-caption',
+    });
     return true;
   }
 
@@ -855,7 +1006,14 @@ async function handle(req, res, url) {
     const job = jobs.get(url.searchParams.get('code') || '');
     if (!job || job.state !== 'done') { json(res, 404, { error: 'belum siap' }); return true; }
     const size = fs.statSync(job.file).size;
-    res.writeHead(200, { 'Content-Type': 'video/mp4', 'Content-Length': size, 'Content-Disposition': `attachment; filename="${job.title}.mp4"` });
+    // Nama file = judul video. Karakter yang dilarang di nama file dibuang,
+    // dan unicode dikirim lewat filename* supaya HP tidak menyimpan "____.mp4".
+    const name = fileSafeName(job.title) + '.mp4';
+    const ascii = name.replace(/[^\x20-\x7E]/g, '_').replace(/"/g, '');
+    res.writeHead(200, {
+      'Content-Type': 'video/mp4', 'Content-Length': size,
+      'Content-Disposition': `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(name)}`,
+    });
     if (req.method === 'HEAD') return res.end(), true;
     fs.createReadStream(job.file).pipe(res);
     return true;

@@ -96,18 +96,36 @@ class LyricJob {
   );
 }
 
-/// Satu pilihan subtitle YouTube (bahasa + resmi/otomatis).
+/// Satu pilihan subtitle YouTube (bahasa + resmi/otomatis/terjemahan).
 class LyricCaption {
-  const LyricCaption({required this.lang, this.manual = false});
+  const LyricCaption({
+    required this.lang,
+    this.manual = false,
+    this.base = '',
+    this.translated = false,
+  });
 
+  /// Kode asli dari YouTube, mis. `en` atau `en-nP7-2PuUl7o`.
   final String lang;
   final bool manual;
 
-  String get label => manual ? '$lang · resmi' : lang;
+  /// Bahasa dasar, mis. `en` (dipakai saat memilih caption).
+  final String base;
+
+  /// `true` = hasil terjemahan mesin dari bahasa lain, bukan lirik asli lagu.
+  final bool translated;
+
+  String get label {
+    final code = base.isEmpty ? lang : base;
+    if (translated) return '$code · terjemahan';
+    return manual ? '$code · resmi' : '$code · otomatis';
+  }
 
   factory LyricCaption.fromJson(Map<String, dynamic> j) => LyricCaption(
     lang: j['lang']?.toString() ?? '',
     manual: j['manual'] == true,
+    base: j['base']?.toString() ?? '',
+    translated: j['translated'] == true,
   );
 }
 
@@ -148,6 +166,7 @@ class LyricTrack {
     required this.lines,
     this.source = 'none',
     this.captionLang,
+    this.translated = false,
     this.captions = const [],
   });
 
@@ -160,6 +179,9 @@ class LyricTrack {
   final String source;
   final String? captionLang;
 
+  /// `true` = lirik yang dipakai adalah terjemahan mesin, bukan bahasa asli.
+  final bool translated;
+
   /// Semua bahasa caption yang tersedia (untuk ganti bahasa lirik).
   final List<LyricCaption> captions;
 
@@ -167,6 +189,7 @@ class LyricTrack {
     List<MapEntry<double, String>>? lines,
     String? source,
     String? captionLang,
+    bool? translated,
   }) => LyricTrack(
     audio: audio,
     title: title,
@@ -174,16 +197,20 @@ class LyricTrack {
     lines: lines ?? this.lines,
     source: source ?? this.source,
     captionLang: captionLang ?? this.captionLang,
+    translated: translated ?? this.translated,
     captions: captions,
   );
 
-  String get sourceLabel => switch (source) {
-    'caption' => 'lirik resmi${captionLang == null ? '' : ' ($captionLang)'}',
-    'auto-caption' =>
-      'caption otomatis${captionLang == null ? '' : ' ($captionLang)'}',
-    'whisper' => 'deteksi audio',
-    _ => 'tanpa lirik',
-  };
+  String get sourceLabel {
+    final code = captionLang == null ? '' : ' ($captionLang)';
+    if (translated) return 'lirik terjemahan$code';
+    return switch (source) {
+      'caption' => 'lirik resmi$code',
+      'auto-caption' => 'caption otomatis$code',
+      'whisper' => 'deteksi audio',
+      _ => 'tanpa lirik',
+    };
+  }
 
   factory LyricTrack.fromJson(Map<String, dynamic> j) => LyricTrack(
     audio: j['audio']?.toString() ?? '',
@@ -191,6 +218,7 @@ class LyricTrack {
     duration: (j['duration'] as num?)?.toDouble() ?? 0,
     source: j['source']?.toString() ?? 'none',
     captionLang: j['captionLang']?.toString(),
+    translated: j['translated'] == true,
     captions: parseCaptions(j['captions']),
     lines: parseLineList(j['lines']),
   );
@@ -207,10 +235,24 @@ List<LyricCaption> parseCaptions(Object? raw) {
     out.add(c);
   }
   out.sort((a, b) {
+    if (a.translated != b.translated) return a.translated ? 1 : -1;
     if (a.manual != b.manual) return a.manual ? -1 : 1;
-    return a.lang.compareTo(b.lang);
+    return (a.base.isEmpty ? a.lang : a.base).compareTo(
+      b.base.isEmpty ? b.lang : b.base,
+    );
   });
   return out;
+}
+
+/// Nama file hasil render = judul video. Hanya karakter yang dilarang di nama
+/// file yang dibuang, supaya "judul" dan "nama file" selalu sama.
+String lyricFileName(String title) {
+  final clean = title
+      .replaceAll(RegExp(r'[\\/:*?"<>|\r\n\t]+'), ' ')
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .trim();
+  final clipped = clean.length > 40 ? clean.substring(0, 40).trim() : clean;
+  return '${clipped.isEmpty ? 'lirik' : clipped}.mp4';
 }
 
 /// Ubah `[{t, text}]` dari server jadi baris bertimestamp.

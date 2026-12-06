@@ -169,7 +169,7 @@
     <input id="outro" type="text" placeholder="mis. ZaveDown · ikuti untuk lirik lainnya">
 
     <label>JUDUL / NAMA FILE</label>
-    <input id="title" type="text" value="lirik">
+    <input id="title" type="text" maxlength="40" value="lirik">
     <div class="row">
       <div>
         <label>KUALITAS</label>
@@ -222,6 +222,7 @@ let source = 'file';
 let audioId = null;      // audio yang sudah di server
 let audioDur = 0;        // durasi lagu
 let lines = [];          // baris bertimestamp absolut (detik di lagu)
+let titleAuto = true;    // judul masih ikut lagu (belum diedit user)
 
 function fmt(s) {
   s = Math.max(0, Number(s) || 0);
@@ -393,10 +394,18 @@ function attachPlayer(id) {
 }
 
 player.ontimeupdate = () => {
-  $('nowLirik').textContent = currentLirik(player.currentTime || 0);
+  updateNowLirik();
   drawBar();
 };
-player.onloadedmetadata = drawBar;
+player.onseeked = updateNowLirik;
+player.onloadedmetadata = () => { drawBar(); updateNowLirik(); };
+
+function updateNowLirik() {
+  const el = $('nowLirik');
+  if (!el) return;
+  if (!lines.length) { el.textContent = '—'; return; }
+  el.textContent = currentLirik(player.currentTime || 0);
+}
 
 // ── skip 10 detik: native controls punya seek bar, tapi tombol ini yang dipakai cek cepat ──
 const skipBy = (delta) => {
@@ -429,7 +438,11 @@ $('end').onchange = () => syncSegment();
 function syncLinesFromTextarea() {
   lines = parseLyrics($('lyrics').value, audioDur);
   refreshSegmentInfo();
+  updateNowLirik();
 }
+
+// User mengetik judul sendiri -> berhenti menimpa judul dari lagu.
+$('title').addEventListener('input', () => { titleAuto = false; });
 
 function setStatus(text, pct) {
   $('status').textContent = text || '';
@@ -501,10 +514,16 @@ async function fetchYt(url) {
     audioId = j.audio;
     audioDur = j.duration;
     lines = j.lines || [];
-    if (!$('title').value || $('title').value === 'lirik') $('title').value = (j.title || 'lirik').slice(0, 40);
+    // Judul & nama file harus sama dengan lagu yang dipilih. Selama user belum
+    // mengedit judul sendiri, judul selalu diganti ke judul lagu terbaru
+    // (dulu judul lagu lama tertinggal saat ganti lagu).
+    if (titleAuto || !$('title').value || $('title').value === 'lirik') {
+      $('title').value = (j.title || 'lirik').slice(0, 40);
+      titleAuto = true;
+    }
     $('lyrics').value = linesToText(lines);
     $('ytInfo').textContent = (j.title || '') + ' · ' + fmt(j.duration) + ' · lirik: ' +
-      (j.source === 'whisper' ? 'deteksi audio' : (j.captionLang || '?') + (j.source === 'auto-caption' ? ' (otomatis)' : ''));
+      (j.source === 'whisper' ? 'deteksi audio' : (j.captionLang || '?') + (j.translated ? ' (terjemahan)' : j.source === 'auto-caption' ? ' (otomatis)' : ''));
     fillCaptions(j.captions || [], j.captionLang);
     if (Number($('start').value) === 0 && j.duration > 60) $('start').value = String(Math.round(Math.min(j.duration * 0.15, 60)));
     $('end').value = String(Math.round(Math.min(j.duration || 60, (Number($('start').value) || 0) + 30)));
@@ -577,6 +596,7 @@ $('detect').onclick = async () => {
     $('lyrics').value = linesToText(lines);
     $('detectInfo').textContent = 'Terdeteksi ' + lines.length + ' baris (' + (j.language || '?') + ', ' + (j.seconds || '?') + ' detik).';
     refreshSegmentInfo();
+    updateNowLirik();
   } catch (e) {
     $('detectInfo').textContent = 'Gagal: ' + (e.message || e);
   } finally {
@@ -587,12 +607,18 @@ $('detect').onclick = async () => {
 function fillCaptions(list, current) {
   const wrap = $('capWrap');
   const sel = $('capLang');
-  const sorted = [...list].sort((a, b) => (a.manual === b.manual ? a.lang.localeCompare(b.lang) : a.manual ? -1 : 1));
+  // Bahasa asli dulu, terjemahan mesin paling bawah dan ditandai jelas.
+  const sorted = [...list].sort((a, b) => {
+    if (!!a.translated !== !!b.translated) return a.translated ? 1 : -1;
+    if (!!a.manual !== !!b.manual) return a.manual ? -1 : 1;
+    return String(a.base || a.lang).localeCompare(String(b.base || b.lang));
+  });
   sel.innerHTML = '';
   sorted.forEach((c) => {
     const o = document.createElement('option');
     o.value = c.lang;
-    o.textContent = c.lang + (c.manual ? ' · resmi' : '');
+    const label = c.base || c.lang;
+    o.textContent = label + (c.translated ? ' · terjemahan' : c.manual ? ' · resmi' : ' · otomatis');
     if (c.lang === current) o.selected = true;
     sel.appendChild(o);
   });
@@ -612,8 +638,10 @@ $('capLang').onchange = async () => {
     if (!res.ok) throw new Error(j.error || ('Server balas ' + res.status));
     lines = j.lines || [];
     $('lyrics').value = linesToText(lines);
-    $('ytInfo').textContent = 'Lirik: ' + lang + (j.source === 'auto-caption' ? ' (otomatis)' : '');
+    $('ytInfo').textContent = 'Lirik: ' + (j.captionLang || lang) +
+      (j.translated ? ' (terjemahan)' : j.source === 'auto-caption' ? ' (otomatis)' : '');
     refreshSegmentInfo();
+    updateNowLirik();
   } catch (e) {
     $('ytInfo').textContent = 'Gagal ganti bahasa: ' + (e.message || e);
   }
@@ -689,7 +717,8 @@ $('dl').onclick = () => {
   if (!lastUrl) return;
   const a = document.createElement('a');
   a.href = lastUrl;
-  a.download = ($('title').value || 'lirik') + '.mp4';
+  // Nama file = judul, hanya karakter terlarang yang dibuang.
+  a.download = (($('title').value || 'lirik').replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim() || 'lirik') + '.mp4';
   a.click();
 };
 
