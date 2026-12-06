@@ -380,7 +380,10 @@ async function buildPreview(engine, variant, theme) {
       ],
       out: path.join(work, 'preview.mp4'),
       preview: file,
-      previewAt: 5.5,
+      // Sinema (enrai) hanya melukis scene di frame paling awal: mulai detik
+      // ~1 ke atas kanvas 3D-nya gelap total, jadi ketiga preset tertangkap
+      // sebagai frame hitam identik. 0.2 detik menampilkan tipografi + monitor.
+      previewAt: eng === 'sinema' ? 0.2 : 5.5,
     };
     if (eng === 'cepat') {
       // lite: satu frame PIL langsung, paling murah.
