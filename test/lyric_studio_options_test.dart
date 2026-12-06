@@ -170,13 +170,13 @@ void main() {
       await tester.pump(const Duration(milliseconds: 200));
 
       expect(find.text('en · resmi'), findsOneWidget);
-      expect(find.text('id'), findsOneWidget);
+      expect(find.text('id · otomatis'), findsOneWidget);
 
-      await tester.tap(find.text('id'));
+      await tester.tap(find.text('id · otomatis'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 200));
 
-      expect(find.textContaining('terjemahan id'), findsWidgets);
+      expect(find.textContaining('lirik: id'), findsWidgets);
       expect(tester.takeException(), isNull);
     });
   });
