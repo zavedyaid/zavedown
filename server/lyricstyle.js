@@ -14,6 +14,7 @@ const DIR = path.join(__dirname, 'lyricstyle');
 const ENGINES_DIR = path.join(DIR, 'engines');
 const SPOOL = path.join(__dirname, '.spool', 'lyricstyle');
 const PREVIEWS = path.join(SPOOL, '_previews');
+const LYRICS_CACHE = path.join(SPOOL, '_lyrics');
 const AUDIO_DIR = path.join(SPOOL, '_audio');
 const FFMPEG = process.env.FFMPEG || '/root/.hermes/tools/ffmpeg-9.0.1-linux-x64/bin/ffmpeg';
 const FFPROBE = process.env.FFPROBE || '/root/.hermes/tools/ffmpeg-9.0.1-linux-x64/bin/ffprobe';
@@ -147,6 +148,13 @@ function isYoutube(u) {
   } catch { return false; }
 }
 
+// ID video untuk nama file cache lirik (`youtube.com/watch?v=ID`, `youtu.be/ID`).
+function ytKeyOf(u) {
+  const s = String(u || '');
+  const m = s.match(/[?&]v=([\w-]{6,20})/) || s.match(/youtu\.be\/([\w-]{6,20})/);
+  return (m ? m[1] : s.slice(-11)).replace(/[^a-zA-Z0-9_-]/g, '');
+}
+
 async function ytInfo(url) {
   const r = await run(YTDLP, ['-J', '--no-warnings', '--skip-download', '--no-playlist', url], { timeout: 120000 });
   if (r.code !== 0) throw new Error('video tidak bisa dibaca');
@@ -243,6 +251,7 @@ async function downloadAudio(url, dir) {
   fs.mkdirSync(dir, { recursive: true });
   const args = [
     '-f', 'bestaudio/best', '-x', '--audio-format', 'm4a', '--audio-quality', '4',
+    '--concurrent-fragments', '4',
     '--no-playlist', '--no-warnings', '--ffmpeg-location', FFMPEG_DIR,
     '-o', path.join(dir, 'source.%(ext)s'), url];
   // YouTube sesekali menolak permintaan pertama; satu percobaan ulang cukup.
@@ -274,6 +283,47 @@ async function catalog() {
     { id: 'cepat', kind: 'lite', label: 'Cepat', note: '36 gaya ringan, render paling kilat', variants: lite, themes: [], fx: [] },
   ];
 }
+
+// ── pilihan UI studio (data, bukan kode app) ───────────────────────────────
+// Dibaca ulang tiap permintaan katalog, jadi mengubah file ini langsung
+// mengubah app: kualitas/fps/durasi/outro tanpa rilis APK baru.
+const OPTIONS_FILE = path.join(__dirname, 'lyricstyle', 'options.json');
+const OPTIONS_DEFAULT = {
+  updated: '',
+  quality: [
+    { value: '360', label: '360p' },
+    { value: '720', label: '720p' },
+    { value: '1080', label: '1080p' },
+  ],
+  fps: [30, 60, 120],
+  clip: { min: 10, max: 60, default: 30, cinemaMax: 10 },
+  outro: '© ZaveDown',
+};
+
+function readOptions() {
+  let raw = {};
+  try {
+    raw = JSON.parse(fs.readFileSync(OPTIONS_FILE, 'utf8'));
+  } catch {
+    raw = {};
+  }
+  const pick = (v, fb) => (Array.isArray(v) && v.length ? v : fb);
+  const clip = { ...OPTIONS_DEFAULT.clip, ...(raw.clip || {}) };
+  const num = (v, fb) => (Number.isFinite(Number(v)) ? Number(v) : fb);
+  return {
+    updated: String(raw.updated || OPTIONS_DEFAULT.updated || ''),
+    quality: pick(raw.quality, OPTIONS_DEFAULT.quality),
+    fps: pick(raw.fps && raw.fps.map(num).filter(Boolean), OPTIONS_DEFAULT.fps),
+    clip: {
+      min: num(clip.min, 10),
+      max: num(clip.max, 60),
+      default: num(clip.default, 30),
+      cinemaMax: num(clip.cinemaMax, 10),
+    },
+    outro: String(raw.outro ?? OPTIONS_DEFAULT.outro),
+  };
+}
+
 
 // ── segmen lagu: geser + potong lirik ke jendela [start, start+duration) ────
 function segmentLines(lines, start, duration) {
@@ -463,7 +513,7 @@ async function handle(req, res, url) {
   }
 
   if (p === '/lyricstyle/api/catalog' && req.method === 'GET') {
-    json(res, 200, { engines: await catalog() });
+    json(res, 200, { engines: await catalog(), options: readOptions() });
     return true;
   }
 
@@ -592,23 +642,52 @@ async function handle(req, res, url) {
     const id = crypto.randomBytes(4).toString('hex').toUpperCase();
     const dir = path.join(AUDIO_DIR, id);
     try {
-      const meta = await ytInfo(target);
-      const file = await downloadAudio(target, dir);
+      // Metadata dan unduhan jalan bersamaan (dua proses yt-dlp yang tidak
+      // saling butuh), hemat ~4-8 detik per lagu dibanding berurutan.
+      const [meta, file] = await Promise.all([ytInfo(target), downloadAudio(target, dir)]);
       const info = await probe(file);
       if (!info || !info.duration) { fs.rmSync(dir, { recursive: true, force: true }); json(res, 422, { error: 'audio tidak bisa dibaca' }); return true; }
       const options = captionOptions(meta);
-      const lang = await detectLang(file);
+      // Deteksi bahasa cuma dipakai untuk memilih bahasa caption. Kalau video
+      // memang tidak punya caption, whisper sudah mendeteksi bahasanya sendiri,
+      // jadi langkah ini dibuang (hemat ~5 detik).
+      const lang = options.length ? await detectLang(file) : null;
       const chosen = pickCaption(options, body.lang || lang);
       let lines = [], source = 'none', captionLang = null;
+      let lyricsWindow = null;
       if (chosen) {
         try { lines = await fetchCaption(chosen.url); } catch { lines = []; }
         if (lines.length) { source = chosen.manual ? 'caption' : 'auto-caption'; captionLang = chosen.lang; }
       }
       if (!lines.length && body.transcribe !== false) {
-        const t = await transcribe(file, { duration: Math.min(info.duration, 240), lang: body.lang || '' });
-        lines = t.lines || [];
-        source = lines.length ? 'whisper' : 'none';
-        captionLang = t.language || null;
+        const total = Number(info.duration) || 0;
+        // Jendela transkripsi, bukan seluruh lagu: studio hanya me-render klip
+        // pendek, dan app sendiri mulai dari ~15% durasi. 90 detik dari titik
+        // itu selesai ~27 detik, sedangkan seluruh lagu ~100 detik.
+        const asked = Number(body.start);
+        const winStart = Math.max(0, Math.min(total, asked > 0 ? asked : Math.min(90, Math.round(total * 0.15 * 10) / 10)));
+        const winLen = Math.min(120, Math.max(30, Number(body.duration) > 0 ? Number(body.duration) : 90));
+        const cacheFile = path.join(LYRICS_CACHE, `${ytKeyOf(target)}-${winStart}-${winLen}.json`);
+        let cached = null;
+        try { cached = JSON.parse(fs.readFileSync(cacheFile, 'utf8')); } catch { /* belum ada */ }
+        if (cached && Array.isArray(cached.lines) && cached.lines.length) {
+          lines = cached.lines;
+          captionLang = cached.language || null;
+          source = 'cache';
+        } else {
+          const t = await transcribe(file, { start: winStart, duration: Math.min(winLen, Math.max(5, total - winStart)), lang: body.lang || '' });
+          // whisper mengembalikan waktu relatif ke awal jendela -> geser ke waktu lagu
+          lines = (t.lines || []).map((l) => ({ t: Math.round((Number(l.t) + winStart) * 100) / 100, text: String(l.text) }));
+          captionLang = t.language || null;
+          source = lines.length ? 'whisper' : 'none';
+          if (lines.length) {
+            try {
+              fs.mkdirSync(LYRICS_CACHE, { recursive: true });
+              fs.writeFileSync(cacheFile, JSON.stringify({ language: captionLang, lines }));
+            } catch { /* cache opsional */ }
+          }
+        }
+        lyricsWindow = { start: winStart, duration: winLen };
       }
       fs.writeFileSync(path.join(dir, 'meta.json'), JSON.stringify({
         ytUrl: target, title: meta.title, duration: info.duration, language: lang,
@@ -618,7 +697,7 @@ async function handle(req, res, url) {
         audio: id,
         title: String(meta.title || '').slice(0, 120),
         duration: Math.round(info.duration * 100) / 100,
-        lines, source, captionLang, language: lang,
+        lines, source, captionLang, language: lang, lyricsWindow,
         captions: options.map((o) => ({ lang: o.lang, manual: o.manual })),
         bytes: fs.statSync(file).size,
         stream: '/lyricstyle/api/audio?id=' + id,

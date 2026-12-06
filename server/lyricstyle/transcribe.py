@@ -23,6 +23,11 @@ import wave
 import numpy as np
 from faster_whisper import WhisperModel
 
+try:  # faster-whisper >= 1.1
+    from faster_whisper import BatchedInferencePipeline
+except Exception:  # noqa: BLE001 - versi lama: tetap jalan tanpa batch
+    BatchedInferencePipeline = None
+
 FFMPEG = os.environ.get("FFMPEG", "ffmpeg")
 MODEL = os.environ.get("WHISPER_MODEL", "small")
 CACHE = os.environ.get("WHISPER_CACHE", "/root/.cache/huggingface/hub")
@@ -146,14 +151,38 @@ def main():
     # ucapan, jadi 30 detik lagu menghasilkan 0 baris tanpa error apa pun.
     # `no_speech_threshold` juga jangan dipakai sebagai filter: segmen bernyanyi
     # tetap dilaporkan dengan no_speech_prob ~0.9, jadi memfilternya = kosong.
-    segments, info = model.transcribe(
-        audio,
-        language=lang,
-        beam_size=1,
-        vad_filter=False,
-        condition_on_previous_text=False,
-        word_timestamps=True,
-    )
+    # BatchedInferencePipeline beberapa jendela 28 detik sekaligus
+    # (~1.8x lebih cepat di CPU). Pipeline ini butuh daftar clip sendiri karena
+    # VAD dimatikan; jendela dibuat <=28 detik supaya tidak terpotong di 30s.
+    # Hasil dua jalur tetap identik bentuknya, jadi `group()` tidak berubah.
+    segments = None
+    info = None
+    if BatchedInferencePipeline is not None and os.environ.get("WHISPER_BATCH", "1") != "0":
+        try:
+            dur = len(audio) / sr
+            clips = [{"start": i * 28.0, "end": min(dur, (i + 1) * 28.0)} for i in range(int(dur // 28) + 1) if i * 28.0 < dur]
+            pipe = BatchedInferencePipeline(model)
+            segments, info = pipe.transcribe(
+                audio,
+                language=lang,
+                beam_size=1,
+                vad_filter=False,
+                condition_on_previous_text=False,
+                word_timestamps=True,
+                batch_size=int(os.environ.get("WHISPER_BATCH_SIZE", "8")),
+                clip_timestamps=clips,
+            )
+        except Exception:  # noqa: BLE001 - versi faster-whisper lama / clip kosong
+            segments, info = None, None
+    if segments is None:
+        segments, info = model.transcribe(
+            audio,
+            language=lang,
+            beam_size=1,
+            vad_filter=False,
+            condition_on_previous_text=False,
+            word_timestamps=True,
+        )
     words = []
     for seg in segments:
         for w in (seg.words or []):

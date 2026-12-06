@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:video_player/video_player.dart';
 
 import '../core/theme.dart';
@@ -58,6 +59,10 @@ class _LyricStudioScreenState extends State<LyricStudioScreen> {
   String _fxId = 'none';
   bool _loadingCatalog = true;
   String? _catalogError;
+
+  /// Pilihan UI dari server (`options` di `/api/catalog`). Diubah lewat
+  /// `server/lyricstyle/options.json`, bukan APK baru.
+  LyricOptions _options = LyricOptions.fallback;
 
   File? _audioFile;
   String _audioName = '';
@@ -124,30 +129,108 @@ class _LyricStudioScreenState extends State<LyricStudioScreen> {
       _detecting ||
       _fetchingTrack;
 
+  /// Batas durasi segmen dari server (default 10-60 detik).
+  int get _clipMin => _options.safeMin;
+  int get _clipMax => _options.safeMax;
+
+  static const _kCatalogCache = 'lyric_catalog_cache';
+
+  /// True setelah katalog dari server dipakai; cache yang datang telat
+  /// (SharedPreferences lebih lambat dari jaringan) tidak boleh menimpanya.
+  bool _netDone = false;
+
   Future<void> _loadCatalog() async {
     setState(() {
       _loadingCatalog = true;
       _catalogError = null;
     });
+
+    // 1. Cache lokal dulu: studio langsung terisi tanpa menunggu jaringan.
+    //    Sengaja tidak di-await — jaringan jalan bersamaan, dan kalau data
+    //    server sudah datang, cache yang telat dibuang (`_netDone`).
+    final prefsFuture = _prefs();
+    _netDone = false;
+    unawaited(
+      prefsFuture.then((prefs) {
+        if (_netDone || !mounted) return;
+        final cached = prefs?.getString(_kCatalogCache);
+        if (cached == null) return;
+        try {
+          _applyCatalog(LyricCatalogApi.parse(cached));
+        } catch (_) {
+          // cache rusak / format lama — abaikan, jaringan yang benar.
+        }
+      }),
+    );
+
+    // 2. Segarkan dari server. Gaya, tema, opsi kualitas/fps, dan teks outro
+    // datang dari data server, jadi mengubahnya tidak perlu APK baru.
     try {
-      final list = await _catalogApi.catalog();
+      final cat = await _catalogApi.load();
+      _netDone = true;
       if (!mounted) return;
-      final engine = _engineOf(list, _engineId) ?? list.first;
-      setState(() {
-        _engines = list;
-        _engineId = engine.id;
-        _variantId = _firstVariantId(engine);
-        _themeId = _firstThemeId(engine);
-        _fxId = _firstFxId(engine);
-        _loadingCatalog = false;
-      });
+      _applyCatalog(cat);
+      final prefs = await prefsFuture;
+      await prefs?.setString(_kCatalogCache, cat.raw);
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _catalogError = e.toString();
+        if (_engines.isEmpty) _catalogError = e.toString();
         _loadingCatalog = false;
       });
     }
+  }
+
+  /// SharedPreferences bisa tidak ada di test / platform tanpa plugin.
+  static Future<SharedPreferences?> _prefs() async {
+    try {
+      return await SharedPreferences.getInstance();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  void _applyCatalog(LyricCatalog cat) {
+    final list = cat.engines;
+    if (list.isEmpty) return;
+    final options = cat.options;
+    final engine = _engineOf(list, _engineId) ?? list.first;
+
+    setState(() {
+      _engines = list;
+      _options = options;
+      _engineId = engine.id;
+      if (_variantId == null ||
+          !engine.variants.any((v) => v.id == _variantId)) {
+        _variantId = _firstVariantId(engine);
+      }
+      if (_themeId == null || !engine.themes.any((t) => t.id == _themeId)) {
+        _themeId = _firstThemeId(engine);
+      }
+      if (!engine.fx.any((f) => f.id == _fxId)) {
+        _fxId = _firstFxId(engine);
+      }
+      // Nilai yang dipilih user dipertahankan; hanya dipaksa masuk daftar
+      // kalau server sudah tidak menyediakannya (Dropdown butuh nilai valid).
+      if (!options.quality.any((q) => q.value == _quality)) {
+        _quality = options.quality.any((q) => q.value == '720')
+            ? '720'
+            : options.quality.first.value;
+      }
+      if (!options.fps.contains(_fps)) {
+        _fps = options.fps.contains(30) ? 30 : options.fps.first;
+      }
+      if (_clip == LyricOptions.fallback.clipDefault) {
+        _clip = options.safeDefault;
+      }
+      _clip = _clip.clamp(options.safeMin, options.safeMax);
+      if (_outroCtl.text.isEmpty ||
+          _outroCtl.text == LyricOptions.fallback.outro) {
+        _outroCtl.text = options.outro;
+      }
+      _loadingCatalog = false;
+      _catalogError = null;
+    });
   }
 
   static LyricEngine? _engineOf(List<LyricEngine> list, String id) {
@@ -286,7 +369,7 @@ class _LyricStudioScreenState extends State<LyricStudioScreen> {
       _clipStart = pos;
       _startCtl.text = pos.toStringAsFixed(1);
       if (_clipStart + _clip > (_track?.duration ?? _audioDuration)) {
-        _clip = 10;
+        _clip = _clipMin;
       }
       _endCtl.text = (_clipStart + _clip).toStringAsFixed(1);
     });
@@ -296,7 +379,10 @@ class _LyricStudioScreenState extends State<LyricStudioScreen> {
     final pos = _previewPos;
     final start = _clipStart;
     setState(() {
-      final span = (pos - start).clamp(10.0, 60.0);
+      final span = (pos - start).clamp(
+        _clipMin.toDouble(),
+        _clipMax.toDouble(),
+      );
       _clip = span.round();
       _endCtl.text = (start + _clip).toStringAsFixed(1);
     });
@@ -377,7 +463,7 @@ class _LyricStudioScreenState extends State<LyricStudioScreen> {
       final lines = await _api.transcribe(
         audio: audioId,
         start: from,
-        duration: (_clip.clamp(10, 60) + 10).toDouble(),
+        duration: (_clip.clamp(_clipMin, _clipMax) + 10).toDouble(),
       );
       if (!mounted) return;
       if (lines.isEmpty)
@@ -432,7 +518,9 @@ class _LyricStudioScreenState extends State<LyricStudioScreen> {
       return;
     }
     final isCinema = _engine?.isEnrai ?? false;
-    final clip = isCinema ? 10 : _clip.clamp(10, 60);
+    final clip = isCinema
+        ? _options.cinemaMax
+        : _clip.clamp(_clipMin, _clipMax);
     final start = _clipStart < 0 ? 0.0 : _clipStart;
     setState(() {
       _error = null;
@@ -905,7 +993,9 @@ class _LyricStudioScreenState extends State<LyricStudioScreen> {
         .where((l) => l.key >= _clipStart && l.key <= _clipStart + _clip)
         .length;
     final isCinema = _engine?.isEnrai ?? false;
-    final clip = isCinema ? 10 : _clip.clamp(10, 60);
+    final clip = isCinema
+        ? _options.cinemaMax
+        : _clip.clamp(_clipMin, _clipMax);
     final maxStart = songLen > clip ? songLen - clip : 0;
     return NeoCard(
       child: Column(
@@ -958,7 +1048,12 @@ class _LyricStudioScreenState extends State<LyricStudioScreen> {
                     if (parsed == null) return;
                     setState(() {
                       final span = (parsed - _clipStart)
-                          .clamp(10.0, isCinema ? 10.0 : 60.0)
+                          .clamp(
+                            _clipMin.toDouble(),
+                            isCinema
+                                ? _options.cinemaMax.toDouble()
+                                : _clipMax.toDouble(),
+                          )
                           .round();
                       _clip = span;
                       _endCtl.text = (_clipStart + _clip).toStringAsFixed(1);
@@ -979,7 +1074,7 @@ class _LyricStudioScreenState extends State<LyricStudioScreen> {
           ),
           const SizedBox(height: 10),
           Text(
-            'Durasi video: $clip detik (maks 60)',
+            'Durasi video: $clip detik (maks $_clipMax)',
             style: TextStyle(fontSize: 12, color: sub),
           ),
           if (_preview != null) ...[
@@ -1045,7 +1140,7 @@ class _LyricStudioScreenState extends State<LyricStudioScreen> {
           const SizedBox(height: 8),
           Text(
             isCinema
-                ? 'Sinema 3D dibatasi 10 detik (render tanpa GPU).'
+                ? 'Sinema 3D dibatasi ${_options.cinemaMax} detik (render tanpa GPU).'
                 : '$inWindow baris lirik masuk segmen ini'
                       '${songLen > 0 ? ' · lagu ${(songLen / 60).toStringAsFixed(1)} menit' : ''}',
             style: TextStyle(
@@ -1319,14 +1414,13 @@ class _LyricStudioScreenState extends State<LyricStudioScreen> {
               isDense: true,
               isExpanded: true,
               style: TextStyle(fontSize: 13, color: line),
-              items: const [
-                DropdownMenuItem(value: '360', child: Text('360p')),
-                DropdownMenuItem(value: '720', child: Text('720p')),
-                DropdownMenuItem(value: '1080', child: Text('1080p')),
+              items: [
+                for (final q in _options.quality)
+                  DropdownMenuItem(value: q.value, child: Text(q.label)),
               ],
               onChanged: _busy || isCinema
                   ? null
-                  : (v) => setState(() => _quality = v ?? '720'),
+                  : (v) => setState(() => _quality = v ?? _quality),
             ),
           ),
         ),
@@ -1337,20 +1431,24 @@ class _LyricStudioScreenState extends State<LyricStudioScreen> {
             line,
             sub,
             DropdownButton<int>(
-              value: isCinema ? 30 : _fps,
+              value: isCinema ? _options.fps.first : _fps,
               underline: const SizedBox.shrink(),
               isDense: true,
               style: TextStyle(fontSize: 13, color: line),
               items: isCinema
-                  ? const [DropdownMenuItem(value: 30, child: Text('30'))]
-                  : const [
-                      DropdownMenuItem(value: 30, child: Text('30')),
-                      DropdownMenuItem(value: 60, child: Text('60')),
-                      DropdownMenuItem(value: 120, child: Text('120')),
+                  ? [
+                      DropdownMenuItem(
+                        value: _options.fps.first,
+                        child: Text('${_options.fps.first}'),
+                      ),
+                    ]
+                  : [
+                      for (final f in _options.fps)
+                        DropdownMenuItem(value: f, child: Text('$f')),
                     ],
               onChanged: _busy || isCinema
                   ? null
-                  : (v) => setState(() => _fps = v ?? 30),
+                  : (v) => setState(() => _fps = v ?? _fps),
             ),
           ),
         ),

@@ -166,6 +166,112 @@ List<T> _parseList<T>(Object? raw, T Function(Map<String, dynamic>) fromJson) {
   return out;
 }
 
+/// Satu pilihan dropdown di Studio (kualitas / fps). Label dikirim server,
+/// jadi menambah atau mengganti opsi cukup mengubah data — bukan APK.
+class LyricChoice {
+  const LyricChoice({required this.value, required this.label});
+
+  final String value;
+  final String label;
+
+  factory LyricChoice.fromJson(Object? raw) {
+    if (raw is Map) {
+      final value = raw['value']?.toString() ?? '';
+      final label = raw['label']?.toString() ?? value;
+      return LyricChoice(value: value, label: label.isEmpty ? value : label);
+    }
+    final value = raw?.toString() ?? '';
+    return LyricChoice(value: value, label: value);
+  }
+}
+
+/// Aturan studio dari `options` di `GET /api/catalog`.
+///
+/// Semua angka di sini bisa diubah di `server/lyricstyle/options.json` tanpa
+/// merilis APK: daftar kualitas/fps, batas durasi segmen, teks outro.
+class LyricOptions {
+  const LyricOptions({
+    this.quality = const [
+      LyricChoice(value: '360', label: '360p'),
+      LyricChoice(value: '720', label: '720p'),
+      LyricChoice(value: '1080', label: '1080p'),
+    ],
+    this.fps = const [30, 60, 120],
+    this.clipMin = 10,
+    this.clipMax = 60,
+    this.clipDefault = 30,
+    this.cinemaMax = 10,
+    this.outro = '© ZaveDown',
+    this.updated = '',
+  });
+
+  /// Nilai aman kalau server belum punya `options` (app versi lama).
+  static const fallback = LyricOptions();
+
+  final List<LyricChoice> quality;
+  final List<int> fps;
+  final int clipMin;
+  final int clipMax;
+  final int clipDefault;
+
+  /// Batas durasi engine Sinema 3D (render tanpa GPU).
+  final int cinemaMax;
+  final String outro;
+
+  /// Tanggal data (`2026-12-06`), dipakai untuk tahu kapan terakhir diubah.
+  final String updated;
+
+  int get safeMin => clipMin < 1 ? 1 : clipMin;
+  int get safeMax => clipMax < safeMin ? safeMin : clipMax;
+  int get safeDefault => clipDefault.clamp(safeMin, safeMax);
+
+  factory LyricOptions.fromJson(Object? raw) {
+    if (raw is! Map) return fallback;
+    final j = raw.cast<String, dynamic>();
+    final quality = <LyricChoice>[];
+    for (final item in (j['quality'] as List?) ?? const []) {
+      final c = LyricChoice.fromJson(item);
+      if (c.value.isNotEmpty) quality.add(c);
+    }
+    final fps = <int>[];
+    for (final item in (j['fps'] as List?) ?? const []) {
+      final n = item is num ? item.toInt() : int.tryParse(item.toString());
+      if (n != null && n > 0) fps.add(n);
+    }
+    final clip = (j['clip'] as Map?)?.cast<String, dynamic>() ?? const {};
+    int asInt(Object? v, int fb) =>
+        v is num ? v.toInt() : int.tryParse('$v') ?? fb;
+    final min = asInt(clip['min'], fallback.clipMin);
+    final max = asInt(clip['max'], fallback.clipMax);
+    return LyricOptions(
+      quality: quality.isEmpty ? fallback.quality : quality,
+      fps: fps.isEmpty ? fallback.fps : fps,
+      clipMin: min,
+      clipMax: max < min ? min : max,
+      clipDefault: asInt(clip['default'], fallback.clipDefault),
+      cinemaMax: asInt(clip['cinemaMax'], fallback.cinemaMax),
+      outro: j['outro']?.toString() ?? fallback.outro,
+      updated: j['updated']?.toString() ?? '',
+    );
+  }
+}
+
+/// Isi katalog sekali muat: engine + pilihan UI dari server.
+class LyricCatalog {
+  const LyricCatalog({
+    required this.engines,
+    this.options = LyricOptions.fallback,
+    this.raw = '',
+  });
+
+  final List<LyricEngine> engines;
+  final LyricOptions options;
+
+  /// JSON asli, disimpan sebagai cache lokal supaya buka studio langsung
+  /// terisi walau jaringan lambat.
+  final String raw;
+}
+
 /// Client katalog Studio Lirik (`GET /api/catalog`).
 ///
 /// Katalog menentukan engine yang tersedia (Lytune / Enrai 3D / Cepat),
@@ -182,7 +288,8 @@ class LyricCatalogApi {
   String previewUrl(String engine, String variantId) =>
       '$base/previews/${Uri.encodeComponent(engine)}/${Uri.encodeComponent(variantId)}.jpg';
 
-  Future<List<LyricEngine>> catalog() async {
+  /// Muat katalog + `options`. Pakai [LyricCatalog.parse] untuk cache lokal.
+  Future<LyricCatalog> load() async {
     final uri = Uri.parse('$base/api/catalog');
     final http.Response res;
     try {
@@ -206,7 +313,12 @@ class LyricCatalogApi {
         res.statusCode,
       );
     }
+    return LyricCatalogApi.parse(body);
+  }
 
+  /// Parse JSON katalog (dari jaringan atau cache). Melempar [HttpError] kalau
+  /// isinya tidak bisa dipakai — pemanggil boleh jatuh ke cache lama.
+  static LyricCatalog parse(String body) {
     Object? decoded;
     try {
       decoded = jsonDecode(body);
@@ -231,8 +343,15 @@ class LyricCatalogApi {
     }
     engines.removeWhere((e) => e.id.isEmpty);
     if (engines.isEmpty) throw HttpError('Katalog engine kosong');
-    return engines;
+    return LyricCatalog(
+      engines: engines,
+      options: LyricOptions.fromJson(decoded['options']),
+      raw: body,
+    );
   }
+
+  /// Hanya daftar engine (API lama, dipakai test & kode lama).
+  Future<List<LyricEngine>> catalog() async => (await load()).engines;
 
   static String? _errorOf(String body) {
     try {

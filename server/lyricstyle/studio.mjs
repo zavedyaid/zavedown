@@ -17,6 +17,7 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
+import net from 'node:net';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -280,11 +281,30 @@ class CDP {
   }
 }
 
-async function launchChrome(port, extraArgs = []) {
+// Port debug dicari bebas tiap render. Sebelumnya dipaku 9600+i: dua render
+// yang jalan bersamaan (mis. warm preview + render asli) berebut port yang
+// sama, Chrome kedua menempel ke instance pertama, lalu tangkapan layarnya
+// jadi milik render lain — itu sebabnya beberapa preview identik.
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.once('error', reject);
+    srv.listen(0, '127.0.0.1', () => {
+      const p = srv.address().port;
+      srv.close(() => resolve(p));
+    });
+  });
+}
+
+async function launchChrome(port, profileDir, extraArgs = []) {
+  fs.mkdirSync(profileDir, { recursive: true });
   const proc = spawn(CHROME, [
     '--headless=new', '--no-sandbox', '--hide-scrollbars', '--mute-audio', '--no-first-run',
     '--disable-dev-shm-usage', '--force-device-scale-factor=1', '--disable-background-timer-throttling',
     '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows',
+    // Profil terpisah wajib: profil bawaan dipakai bersama, jadi Chrome kedua
+    // hanya jadi tab di instance pertama (prosesnya langsung mati).
+    `--user-data-dir=${profileDir}`,
     ...extraArgs, `--remote-debugging-port=${port}`, 'about:blank',
   ], { stdio: 'ignore' });
   for (let i = 0; i < 150; i++) {
@@ -298,8 +318,8 @@ async function launchChrome(port, extraArgs = []) {
   throw new Error('Chrome headless gagal start');
 }
 
-async function openStudio(port, url, readyExpr, width, height, extraArgs) {
-  const proc = await launchChrome(port, extraArgs);
+async function openStudio(port, profileDir, url, readyExpr, width, height, extraArgs) {
+  const proc = await launchChrome(port, profileDir, extraArgs);
   const list = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
   const page = list.find((t) => t.type === 'page');
   if (!page) throw new Error('tab Chrome tidak ada');
@@ -325,7 +345,7 @@ async function openStudio(port, url, readyExpr, width, height, extraArgs) {
 }
 
 async function renderFrames(opts) {
-  const { serveDir, query, readyExpr, seekExpr, width, height, fps, total, outDir, workers, extraArgs } = opts;
+  const { serveDir, query, readyExpr, seekExpr, width, height, fps, total, outDir, workers, extraArgs, preview } = opts;
   fs.rmSync(outDir, { recursive: true, force: true });
   fs.mkdirSync(outDir, { recursive: true });
   const server = staticServer(serveDir);
@@ -340,15 +360,43 @@ async function renderFrames(opts) {
     const last = Math.min(total, first + per);
     if (first >= last) continue;
     jobs.push((async () => {
-      const { proc, ws, cdp } = await openStudio(9600 + i, `http://127.0.0.1:${port}/index.html?${query}`, readyExpr, width, height, extraArgs);
+      const cdpPort = await freePort();
+      const profileDir = path.join(path.dirname(outDir), `chrome-${i}-${crypto.randomBytes(3).toString('hex')}`);
+      const { proc, ws, cdp } = await openStudio(cdpPort, profileDir, `http://127.0.0.1:${port}/index.html?${query}`, readyExpr, width, height, extraArgs);
       try {
         for (let f = first; f < last; f++) {
           await cdp.send('Runtime.evaluate', { expression: seekExpr(f / fps) });
-          const shot = await cdp.send('Page.captureScreenshot', { format: 'jpeg', quality: 90 });
-          fs.writeFileSync(path.join(outDir, `frame_${pad5(f)}.jpg`), Buffer.from(shot.data, 'base64'));
+          // Tunggu satu frame benar-benar dilukis: tanpa ini tangkapan bisa
+          // masih frame lama, jadi preview beda gaya tampak sama.
+          await cdp.send('Runtime.evaluate', {
+            expression: 'new Promise((r)=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(1))))',
+            awaitPromise: true, returnByValue: true,
+          });
+          const grab = async () => {
+            const shot = await cdp.send('Page.captureScreenshot', { format: 'jpeg', quality: 90 });
+            return Buffer.from(shot.data, 'base64');
+          };
+          let buf = await grab();
+          if (preview) {
+            // Engine 3D baru melukis setelah WebGL/shader siap; tangkapan
+            // pertama bisa hitam total (JPEG ~3 KB). Ulangi seek + tangkap
+            // sampai ada isi, kalau tidak ketiga preset Sinema tampak sama.
+            const waitPaint = () => cdp.send('Runtime.evaluate', {
+              expression: 'new Promise((r)=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(1))))',
+              awaitPromise: true, returnByValue: true,
+            });
+            for (let t = 0; t < 15 && buf.length < 12000; t++) {
+              await new Promise((r) => setTimeout(r, 400));
+              await cdp.send('Runtime.evaluate', { expression: seekExpr(f / fps) });
+              await waitPaint();
+              buf = await grab();
+            }
+          }
+          fs.writeFileSync(path.join(outDir, `frame_${pad5(f)}.jpg`), buf);
         }
       } finally {
         ws.close(); proc.kill('SIGKILL');
+        fs.rmSync(profileDir, { recursive: true, force: true });
       }
     })());
   }
@@ -406,6 +454,7 @@ if (engine === 'lytune') {
     // SwiftShader: WebGL2 tanpa GPU fisik.
     extraArgs: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
     outDir: path.join(workRoot, 'frames'),
+    preview: previewMode,
   });
   console.error(`[enrai] ${total} frame, ${res.workers} worker, ${res.seconds.toFixed(1)}s`);
 } else {
