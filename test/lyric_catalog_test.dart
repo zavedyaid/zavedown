@@ -16,8 +16,10 @@ const _catalogJson = '''
 {
   "engines": [
     {
-      "id": "lytune",
-      "label": "Lytune",
+      "id": "kode",
+      "kind": "code",
+      "label": "Kode",
+      "note": "90 gaya tulis kode",
       "variants": [
         {
           "id": "vscode-cinema",
@@ -54,8 +56,10 @@ const _catalogJson = '''
       ]
     },
     {
-      "id": "enrai",
-      "label": "Enrai 3D",
+      "id": "sinema",
+      "kind": "cinema",
+      "label": "Sinema 3D",
+      "note": "3 preset 3D",
       "variants": [
         {"id": "cinematic", "name": "Cinematic", "description": "Kamera sinematik."},
         {"id": "dark", "name": "Dark", "description": "Suasana gelap."},
@@ -65,8 +69,10 @@ const _catalogJson = '''
       "fx": []
     },
     {
-      "id": "lite",
+      "id": "cepat",
+      "kind": "lite",
       "label": "Cepat",
+      "note": "36 gaya ringan",
       "variants": [
         {"id": "oled-center-none", "palette": "oled", "layout": "center", "fx": "none"},
         {"id": "neon-code-glow", "palette": "neon", "layout": "code", "fx": "glow"}
@@ -109,10 +115,12 @@ void main() {
 
       expect(sent.method, 'GET');
       expect(sent.url.toString(), '$_base/api/catalog');
-      expect(engines.map((e) => e.id), ['lytune', 'enrai', 'lite']);
+      expect(engines.map((e) => e.id), ['kode', 'sinema', 'cepat']);
 
       final lytune = engines.first;
-      expect(lytune.label, 'Lytune');
+      expect(lytune.label, 'Kode');
+      expect(lytune.kind, 'code');
+      expect(lytune.note, '90 gaya tulis kode');
       expect(lytune.isLytune, isTrue);
       expect(lytune.variants, hasLength(2));
       expect(lytune.variants.first.id, 'vscode-cinema');
@@ -149,8 +157,8 @@ void main() {
       const api = LyricCatalogApi(base: _base);
 
       expect(
-        api.previewUrl('lytune', 'vscode-cinema'),
-        '$_base/previews/lytune/vscode-cinema.jpg',
+        api.previewUrl('kode', 'vscode-cinema'),
+        '$_base/previews/kode/vscode-cinema.jpg',
       );
       expect(
         api.previewUrl('enrai', 'cinematic'),
@@ -291,25 +299,25 @@ void main() {
           home: Scaffold(
             body: LyricEngineTabs(
               engines: const [
-                LyricEngine(id: 'lytune', label: 'Lytune'),
-                LyricEngine(id: 'enrai', label: 'Enrai 3D'),
-                LyricEngine(id: 'lite', label: 'Cepat'),
+                LyricEngine(id: 'kode', label: 'Kode'),
+                LyricEngine(id: 'sinema', label: 'Sinema 3D'),
+                LyricEngine(id: 'cepat', label: 'Cepat'),
               ],
-              selected: 'lytune',
+              selected: 'kode',
               onPick: picked.add,
             ),
           ),
         ),
       );
 
-      expect(find.text('Lytune'), findsOneWidget);
-      expect(find.text('Enrai 3D'), findsOneWidget);
+      expect(find.text('Kode'), findsOneWidget);
+      expect(find.text('Sinema 3D'), findsOneWidget);
 
       await tester.tap(find.text('Cepat'));
-      expect(picked, ['lite']);
+      expect(picked, ['cepat']);
 
-      await tester.tap(find.text('Enrai 3D'));
-      expect(picked, ['lite', 'enrai']);
+      await tester.tap(find.text('Sinema 3D'));
+      expect(picked, ['cepat', 'sinema']);
       expect(tester.takeException(), isNull);
     });
 
@@ -442,7 +450,7 @@ void main() {
     testWidgets('layar Studio Lirik memuat katalog dan bisa pindah engine', (
       tester,
     ) async {
-      tester.view.physicalSize = const Size(1080, 2400);
+      tester.view.physicalSize = const Size(1080, 4200);
       tester.view.devicePixelRatio = 3;
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
@@ -467,9 +475,9 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
 
-      expect(find.text('3. GAYA'), findsOneWidget);
-      expect(find.text('Lytune'), findsOneWidget);
-      expect(find.text('Enrai 3D'), findsOneWidget);
+      expect(find.text('4. GAYA'), findsOneWidget);
+      expect(find.text('Kode'), findsOneWidget);
+      expect(find.text('Sinema 3D'), findsOneWidget);
       expect(find.text('Cepat'), findsOneWidget);
       expect(find.text('VS Code Cinema'), findsOneWidget);
       expect(find.text('Dracula'), findsOneWidget);
@@ -479,7 +487,7 @@ void main() {
       await tester.pump();
       expect(find.text('OLED · Tengah'), findsOneWidget);
 
-      await tester.tap(find.text('Enrai 3D'));
+      await tester.tap(find.text('Sinema 3D'));
       await tester.pump();
       expect(find.text('Cinematic'), findsOneWidget);
       expect(tester.takeException(), isNull);

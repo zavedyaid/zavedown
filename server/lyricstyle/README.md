@@ -2,14 +2,15 @@
 
 Mesin video lirik ZaveDown dengan **tiga engine**:
 
-| Engine | Isi | Renderer |
+| Engine (`id`) | Isi | Renderer |
 |---|---|---|
-| `lytune` | **90 variant** tulis-kode × **30 tema** × **8 efek kamera** (2.160 kombinasi, 720 kombinasi tanpa efek) | Chrome headless (`studio.mjs`) |
-| `enrai` | 3 preset monitor 3D kinetic typography (lyricsenrai) | Chrome headless, WebGL |
-| `lite` | 36 style ringan (6 palet × 3 layout × 2 efek) | PIL + ffmpeg, tanpa browser |
+| `kode` | **90 varian** tulis-kode × **30 tema** × **8 efek kamera** | Chrome headless (`studio.mjs`) |
+| `sinema` | 3 preset monitor 3D kinetic typography (maks 10 detik) | Chrome headless, WebGL |
+| `cepat` | 36 gaya ringan (6 palet × 3 layout × 2 efek) | PIL + ffmpeg, tanpa browser |
 
-Style `lytune` berasal dari [josskixg/lytune], `enrai` dari [enraidev/lyricsenrai]
-(dua-duanya MIT, lisensi ikut disalin di `engines/*/LICENSE`).
+Id engine versi lama tetap diterima sebagai alias supaya APK versi sebelumnya
+tidak putus. Semua renderer open-source (MIT); lisensi ada di
+`engines/*/LICENSE`.
 
 ## Kenapa cepat
 
@@ -28,13 +29,21 @@ Jauh di bawah target 15-30 menit. Batas keras durasi 120 detik.
 
 ## Endpoint
 
-- `GET  /lyricstyle/api/catalog` -> `{engines:[{id,label,variants[],themes[],fx[]}]}`
-  (`lytune` 90 variant + 30 tema + 8 fx, `enrai` 3 preset, `lite` 36 style)
+- `GET  /lyricstyle/api/catalog` -> `{engines:[{id,kind,label,note,variants[],themes[],fx[]}]}`
+  (`kode` 90 varian + 30 tema + 8 fx, `sinema` 3 preset, `cepat` 36 gaya)
 - `GET  /lyricstyle/api/styles` -> katalog `lite` versi lama `{styles:[{id,palette,layout,fx}]}`
 - `POST /lyricstyle/api/audio` -> upload lagu, body = file (<=32 MB) -> `{audio,duration}`
+- `POST /lyricstyle/api/youtube` -> ambil lagu + lirik dari link YouTube
+  body: `{url, lang?, transcribe?:bool}` ->
+  `{audio,title,duration,lines[],source:"caption"|"auto-caption"|"whisper",captionLang,captions[]}`
+- `POST /lyricstyle/api/captions` -> `{audio,lang}` ganti bahasa caption
+- `POST /lyricstyle/api/transcribe` -> `{audio,start?,duration?,lang?}` deteksi lirik dari audio
+  (faster-whisper `small`, 30 detik audio ± 12 detik proses)
 - `POST /lyricstyle/api/render` -> `{code,status,result}` (202, langsung balik)
-  body: `{engine,variant,theme?,fx?,quality:"720"|"1080",fps:30|60,duration,title,audio?,lines:[{t,text}]}`
-  (tanpa `engine` = render `lite` gaya lama lewat `style`)
+  body: `{engine,variant,theme?,fx?,quality:"720"|"1080",fps:30|60|120,start,duration,title,audio?,lines:[{t,text}]}`
+  `start` = detik awal lagu, `duration` = panjang video (app: 10-60 detik); server
+  menggeser lirik ke jendela itu dan memotong audionya.
+  (tanpa `engine` = render `cepat` gaya lama lewat `style`)
 - `GET  /lyricstyle/api/status?code=` -> `{state:queued|rendering|done|error,seconds}`
 - `GET  /lyricstyle/api/result?code=` -> MP4 (Content-Disposition attachment)
 - `GET  /lyricstyle/previews/<engine>/<variant>.jpg?theme=` -> thumbnail still tiap variant/style

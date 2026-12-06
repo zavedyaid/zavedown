@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Panaskan cache thumbnail semua variant (lazy: pertama diminta langsung dibuat).
 const BASE = process.env.BASE || 'http://127.0.0.1:3500/lyricstyle';
-const engines = ['lytune', 'enrai', 'lite'];
+const engines = ['kode', 'sinema', 'cepat'];
 const t0 = Date.now();
 for (const engine of engines) {
   const cat = await (await fetch(`${BASE}/api/catalog`)).json();

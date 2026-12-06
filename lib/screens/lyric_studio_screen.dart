@@ -44,9 +44,11 @@ class _LyricStudioScreenState extends State<LyricStudioScreen> {
 
   final _lyrics = TextEditingController();
   final _title = TextEditingController(text: 'lirik');
+  final _ytUrl = TextEditingController();
+  final _startCtl = TextEditingController(text: '0');
 
   List<LyricEngine> _engines = const [];
-  String _engineId = 'lytune';
+  String _engineId = '';
   String? _variantId;
   String? _themeId;
   String _fxId = 'none';
@@ -58,7 +60,19 @@ class _LyricStudioScreenState extends State<LyricStudioScreen> {
   double _audioDuration = 0;
   LyricAudio? _uploaded;
 
+  /// `file` = upload dari HP, `yt` = ambil lagu + lirik dari YouTube.
+  String _source = 'file';
+  LyricTrack? _track;
+  String _trackInfo = '';
+  bool _detecting = false;
+  bool _fetchingTrack = false;
+
+  /// Detik awal lagu yang dipakai + panjang video (10-60 detik).
+  double _clipStart = 0;
+  int _clip = 30;
+
   String _quality = '720';
+  int _fps = 30;
   _Stage _stage = _Stage.idle;
   double _progress = 0;
   LyricJob? _job;
@@ -81,13 +95,17 @@ class _LyricStudioScreenState extends State<LyricStudioScreen> {
     _player?.dispose();
     _lyrics.dispose();
     _title.dispose();
+    _ytUrl.dispose();
+    _startCtl.dispose();
     super.dispose();
   }
 
   bool get _busy =>
       _stage == _Stage.uploading ||
       _stage == _Stage.rendering ||
-      _stage == _Stage.fetching;
+      _stage == _Stage.fetching ||
+      _detecting ||
+      _fetchingTrack;
 
   Future<void> _loadCatalog() async {
     setState(() {
@@ -169,6 +187,8 @@ class _LyricStudioScreenState extends State<LyricStudioScreen> {
         _audioFile = File(picked.path);
         _audioName = picked.name;
         _uploaded = null;
+        _track = null;
+        _trackInfo = '';
         _audioDuration = 0;
         _error = null;
       });
@@ -177,20 +197,110 @@ class _LyricStudioScreenState extends State<LyricStudioScreen> {
     }
   }
 
+  /// Ambil lagu + lirik dari YouTube (audio disimpan di server ZaveDown).
+  Future<void> _fetchTrack() async {
+    final url = _ytUrl.text.trim();
+    if (url.isEmpty) {
+      setState(() => _error = 'Tempel link YouTube dulu.');
+      return;
+    }
+    setState(() {
+      _fetchingTrack = true;
+      _error = null;
+      _trackInfo = 'Mengambil audio + lirik… (20-40 detik)';
+    });
+    try {
+      final track = await _api.fromYoutube(url);
+      if (!mounted) return;
+      setState(() {
+        _track = track;
+        _audioFile = null;
+        _audioName = '';
+        _uploaded = null;
+        _audioDuration = track.duration;
+        _trackInfo =
+            '${track.title.isEmpty ? 'audio' : track.title} · ${track.duration.round()}s · ${track.sourceLabel}';
+        if (track.lines.isNotEmpty) {
+          _lyrics.text = formatLrc(track.lines);
+        }
+        if (_title.text.trim().isEmpty || _title.text == 'lirik') {
+          final t = track.title.trim();
+          if (t.isNotEmpty) {
+            _title.text = t.length > 40 ? t.substring(0, 40) : t;
+          }
+        }
+      });
+      if (track.lines.isEmpty && mounted) {
+        setState(
+          () => _trackInfo =
+              '${track.title} · ${track.duration.round()}s · lirik tidak ketemu, coba DETEKSI LIRIK',
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _trackInfo = '';
+          _error = e.toString();
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _fetchingTrack = false);
+    }
+  }
+
+  /// Deteksi lirik dari audio yang dikirim user (faster-whisper di server).
+  Future<void> _detectLyrics() async {
+    setState(() {
+      _detecting = true;
+      _error = null;
+    });
+    try {
+      String? audioId = _track?.audio ?? _uploaded?.id;
+      if (audioId == null && _audioFile != null) {
+        final up = await _api.uploadAudio(_audioFile!);
+        _uploaded = up;
+        audioId = up.id;
+        if (mounted) setState(() => _audioDuration = up.duration);
+      }
+      if (audioId == null) throw HttpError('Pilih lagu dulu.');
+      // Transkripsi cuma jendela yang dipakai (whisper ± 1x realtime), bukan
+      // seluruh lagu. Server mengembalikan waktu absolut, jadi lirik tetap
+      // pas walau `mulai` diubah setelah deteksi.
+      final from = _clipStart < 0 ? 0.0 : _clipStart;
+      final lines = await _api.transcribe(
+        audio: audioId,
+        start: from,
+        duration: (_clip.clamp(10, 60) + 10).toDouble(),
+      );
+      if (!mounted) return;
+      if (lines.isEmpty)
+        throw HttpError('Tidak ada suara yang bisa dideteksi.');
+      setState(() {
+        _lyrics.text = formatLrc(lines);
+        _trackInfo = 'Lirik terdeteksi: ${lines.length} baris';
+      });
+      zavToast(context, '${lines.length} baris lirik terdeteksi');
+    } catch (e) {
+      if (mounted) setState(() => _error = e.toString());
+    } finally {
+      if (mounted) setState(() => _detecting = false);
+    }
+  }
+
   Future<void> _start() async {
     final variantId = _variantId;
     if (variantId == null) return;
+    final songLen = _track?.duration ?? _audioDuration;
     final lines = smoothLines(
-      parseLyrics(
-        _lyrics.text,
-        duration: _audioDuration > 0 ? _audioDuration : null,
-      ),
+      parseLyrics(_lyrics.text, duration: songLen > 0 ? songLen : null),
     );
     if (lines.isEmpty) {
       setState(() => _error = 'Liriknya masih kosong. Tempel lirik dulu.');
       return;
     }
-    final duration = _audioDuration > 0 ? _audioDuration : lyricDuration(lines);
+    final isCinema = _engine?.isEnrai ?? false;
+    final clip = isCinema ? 10 : _clip.clamp(10, 60);
+    final start = _clipStart < 0 ? 0.0 : _clipStart;
     setState(() {
       _error = null;
       _job = null;
@@ -200,9 +310,9 @@ class _LyricStudioScreenState extends State<LyricStudioScreen> {
     });
 
     try {
-      // 1. Upload audio (sekali saja per file).
-      String? audioId = _uploaded?.id;
-      if (_audioFile != null && audioId == null) {
+      // 1. Audio: dari YouTube sudah di server, file HP diunggah sekali.
+      String? audioId = _track?.audio ?? _uploaded?.id;
+      if (audioId == null && _audioFile != null) {
         setState(() => _stage = _Stage.uploading);
         final up = await _api.uploadAudio(
           _audioFile!,
@@ -221,16 +331,19 @@ class _LyricStudioScreenState extends State<LyricStudioScreen> {
         _stage = _Stage.rendering;
         _progress = 0.5;
       });
+      final engine = _engine;
       final job = await _api.render(
         engine: _engineId,
         variant: variantId,
-        theme: _engineId == 'lytune' ? _themeId : null,
-        fx: _engineId == 'lytune' ? _fxId : null,
+        theme: engine?.isLytune == true ? _themeId : null,
+        fx: engine?.isLytune == true ? _fxId : null,
         artist: 'ZaveDyaID',
         lines: lines,
-        duration: duration,
+        start: start,
+        duration: clip.toDouble(),
         audio: audioId,
         quality: _quality,
+        fps: _fps,
         title: _title.text.trim().isEmpty ? 'lirik' : _title.text.trim(),
       );
       if (!mounted) return;
@@ -375,6 +488,8 @@ class _LyricStudioScreenState extends State<LyricStudioScreen> {
                     const SizedBox(height: 12),
                     _lyricsCard(line, sub),
                     const SizedBox(height: 12),
+                    _clipCard(line, sub),
+                    const SizedBox(height: 12),
                     _styleCard(line, sub),
                     const SizedBox(height: 12),
                     _qualityRow(line, sub),
@@ -412,26 +527,190 @@ class _LyricStudioScreenState extends State<LyricStudioScreen> {
         const SizedBox(height: 8),
         Row(
           children: [
-            Expanded(
-              child: Text(
-                _audioName.isEmpty
-                    ? 'Belum ada audio (video tanpa suara juga bisa)'
-                    : '$_audioName${_audioDuration > 0 ? '  ·  ${_audioDuration.round()}s' : ''}',
-                style: TextStyle(fontSize: 13, color: line),
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
+            _sourceTab('FILE', 'file', line, sub),
             const SizedBox(width: 8),
-            NeoButton(
-              label: _audioName.isEmpty ? 'Pilih' : 'Ganti',
-              onTap: _busy ? null : _pickAudio,
-            ),
+            _sourceTab('YOUTUBE', 'yt', line, sub),
           ],
+        ),
+        const SizedBox(height: 10),
+        if (_source == 'file')
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  _audioName.isEmpty
+                      ? 'Belum ada audio (video tanpa suara juga bisa)'
+                      : '$_audioName${_audioDuration > 0 ? '  ·  ${_audioDuration.round()}s' : ''}',
+                  style: TextStyle(fontSize: 13, color: line),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              const SizedBox(width: 8),
+              NeoButton(
+                label: _audioName.isEmpty ? 'Pilih' : 'Ganti',
+                onTap: _busy ? null : _pickAudio,
+              ),
+            ],
+          )
+        else ...[
+          TextField(
+            controller: _ytUrl,
+            enabled: !_busy,
+            keyboardType: TextInputType.url,
+            style: TextStyle(fontSize: 13, color: line),
+            decoration: InputDecoration(
+              hintText: 'https://youtu.be/…',
+              hintStyle: TextStyle(
+                fontSize: 12,
+                color: sub.withValues(alpha: 0.7),
+              ),
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(8),
+              ),
+              isDense: true,
+              contentPadding: const EdgeInsets.all(12),
+            ),
+          ),
+          const SizedBox(height: 8),
+          SizedBox(
+            width: double.infinity,
+            child: NeoButton(
+              label: _fetchingTrack ? 'Mengambil…' : 'Ambil lagu',
+              onTap: _busy ? null : _fetchTrack,
+            ),
+          ),
+        ],
+        if (_trackInfo.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Text(_trackInfo, style: TextStyle(fontSize: 11.5, color: sub)),
+        ],
+        const SizedBox(height: 10),
+        SizedBox(
+          width: double.infinity,
+          child: NeoButton(
+            label: _detecting ? 'Mendeteksi…' : 'Deteksi lirik',
+            onTap: _busy ? null : _detectLyrics,
+          ),
         ),
       ],
     ),
   );
+
+  Widget _sourceTab(String label, String value, Color line, Color sub) {
+    final selected = _source == value;
+    return GestureDetector(
+      onTap: _busy ? null : () => setState(() => _source = value),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+        decoration: BoxDecoration(
+          color: selected ? ZavColors.accent : Colors.transparent,
+          border: Border.all(
+            color: selected ? ZavColors.accent : sub.withValues(alpha: 0.5),
+            width: 1.5,
+          ),
+          borderRadius: BorderRadius.circular(6),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 11,
+            letterSpacing: 0.6,
+            color: selected ? Colors.white : line,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _clipCard(Color line, Color sub) {
+    final songLen = _track?.duration ?? _audioDuration;
+    final lines = parseLyrics(
+      _lyrics.text,
+      duration: songLen > 0 ? songLen : null,
+    );
+    final inWindow = lines
+        .where((l) => l.key >= _clipStart && l.key <= _clipStart + _clip)
+        .length;
+    final isCinema = _engine?.isEnrai ?? false;
+    final clip = isCinema ? 10 : _clip.clamp(10, 60);
+    final maxStart = songLen > clip ? songLen - clip : 0;
+    return NeoCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            '3. DURASI VIDEO',
+            style: TextStyle(fontSize: 11, letterSpacing: 1.4, color: sub),
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _startCtl,
+                  enabled: !_busy,
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
+                  style: TextStyle(fontSize: 13, color: line),
+                  onChanged: (v) {
+                    final parsed = double.tryParse(v.replaceAll(',', '.'));
+                    setState(
+                      () => _clipStart = (parsed ?? 0)
+                          .clamp(0, maxStart)
+                          .toDouble(),
+                    );
+                  },
+                  decoration: InputDecoration(
+                    labelText: 'Mulai dari detik',
+                    labelStyle: TextStyle(fontSize: 12, color: sub),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    isDense: true,
+                    contentPadding: const EdgeInsets.all(12),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Durasi $clip detik',
+                      style: TextStyle(fontSize: 12, color: sub),
+                    ),
+                    Slider(
+                      value: clip.toDouble(),
+                      min: 10,
+                      max: isCinema ? 10 : 60,
+                      divisions: isCinema ? 1 : 50,
+                      onChanged: _busy || isCinema
+                          ? null
+                          : (v) => setState(() => _clip = v.round()),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          Text(
+            isCinema
+                ? 'Sinema 3D dibatasi 10 detik (render tanpa GPU).'
+                : '$inWindow baris lirik masuk segmen ini'
+                      '${songLen > 0 ? ' · lagu ${(songLen / 60).toStringAsFixed(1)} menit' : ''}',
+            style: TextStyle(
+              fontSize: 11,
+              color: inWindow == 0 && songLen > 0 ? ZavColors.accent : sub,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 
   Widget _lyricsCard(Color line, Color sub) => NeoCard(
     child: Column(
@@ -528,7 +807,7 @@ class _LyricStudioScreenState extends State<LyricStudioScreen> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            '3. GAYA',
+            '4. GAYA',
             style: TextStyle(fontSize: 11, letterSpacing: 1.4, color: sub),
           ),
           const SizedBox(height: 4),
@@ -548,7 +827,7 @@ class _LyricStudioScreenState extends State<LyricStudioScreen> {
             LyricVariantGrid(
               variants: engine.variants,
               selected: _variantId,
-              previewUrl: (id) => _catalogApi.previewUrl('lytune', id),
+              previewUrl: (id) => _catalogApi.previewUrl(engine.id, id),
               enabled: !_busy,
               onPick: _pickVariant,
             ),
@@ -635,33 +914,74 @@ class _LyricStudioScreenState extends State<LyricStudioScreen> {
     ),
   );
 
-  Widget _qualityRow(Color line, Color sub) => Row(
-    children: [
-      Expanded(
-        child: NeoCard(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text('Kualitas', style: TextStyle(fontSize: 12, color: sub)),
-              DropdownButton<String>(
-                value: _quality,
-                underline: const SizedBox.shrink(),
-                isDense: true,
-                style: TextStyle(fontSize: 13, color: line),
-                items: const [
-                  DropdownMenuItem(value: '720', child: Text('720p')),
-                  DropdownMenuItem(value: '1080', child: Text('1080p')),
-                ],
-                onChanged: _busy
-                    ? null
-                    : (v) => setState(() => _quality = v ?? '720'),
-              ),
-            ],
+  Widget _qualityRow(Color line, Color sub) {
+    // Sinema 3D tanpa GPU: 720p30 saja, jadi pilihan lain dikunci.
+    final isCinema = _engine?.isEnrai ?? false;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(
+          child: _choiceCard(
+            'Kualitas',
+            line,
+            sub,
+            DropdownButton<String>(
+              value: _quality,
+              underline: const SizedBox.shrink(),
+              isDense: true,
+              style: TextStyle(fontSize: 13, color: line),
+              items: const [
+                DropdownMenuItem(value: '720', child: Text('720p')),
+                DropdownMenuItem(value: '1080', child: Text('1080p')),
+              ],
+              onChanged: _busy || isCinema
+                  ? null
+                  : (v) => setState(() => _quality = v ?? '720'),
+            ),
           ),
         ),
-      ),
-    ],
+        const SizedBox(width: 8),
+        Expanded(
+          child: _choiceCard(
+            'FPS',
+            line,
+            sub,
+            DropdownButton<int>(
+              value: isCinema ? 30 : _fps,
+              underline: const SizedBox.shrink(),
+              isDense: true,
+              style: TextStyle(fontSize: 13, color: line),
+              items: isCinema
+                  ? const [DropdownMenuItem(value: 30, child: Text('30'))]
+                  : const [
+                      DropdownMenuItem(value: 30, child: Text('30')),
+                      DropdownMenuItem(value: 60, child: Text('60')),
+                      DropdownMenuItem(value: 120, child: Text('120')),
+                    ],
+              onChanged: _busy || isCinema
+                  ? null
+                  : (v) => setState(() => _fps = v ?? 30),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  static Widget _choiceCard(
+    String label,
+    Color line,
+    Color sub,
+    Widget child,
+  ) => NeoCard(
+    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(label, style: TextStyle(fontSize: 11, color: sub)),
+        child,
+      ],
+    ),
   );
 
   Widget _actionButton(bool dark) {

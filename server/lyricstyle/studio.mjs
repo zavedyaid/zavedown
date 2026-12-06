@@ -69,7 +69,7 @@ function buildLytuneManifest(job) {
     end: i + 1 < arr.length ? Number(arr[i + 1].t) : total,
     text: String(l.text || ''),
   }));
-  const fps = 30;
+  const fps = Math.max(12, Math.min(120, Number(job.fps) || 30));
   const env = [];
   const beats = [];
   const bpm = 120;
@@ -111,7 +111,7 @@ const PALETTE_ONE_DARK = {
 function buildEnraiChoreography(job) {
   const preset = ENRAI_PRESETS[job.preset] || ENRAI_PRESETS.cinematic;
   const duration = Math.max(2, Number(job.duration) || 30);
-  const fps = 30;
+  const fps = Math.max(12, Math.min(30, Number(job.fps) || 30));
   const title = job.title || 'lirik';
   const artist = job.artist || 'ZaveDyaID';
   const author = 'ZaveDyaID';
@@ -226,7 +226,7 @@ export const LINES = ${JSON.stringify(out, null, 1)};
 }
 
 function buildEnvelopes(job) {
-  const fps = 30;
+  const fps = Math.max(12, Math.min(30, Number(job.fps) || 30));
   const n = Math.max(120, Math.round((job.duration || 30) * fps));
   const beat = 60 / 120;
   const kick = [];
@@ -362,7 +362,7 @@ const jobFile = process.argv[2];
 if (!jobFile) { console.error('pakai: node studio.mjs job.json'); process.exit(2); }
 const job = JSON.parse(fs.readFileSync(jobFile, 'utf8'));
 
-const fps = Math.max(12, Math.min(60, Number(job.fps) || 30));
+const fps = Math.max(12, Math.min(120, Number(job.fps) || 30));
 const width = Number(job.width) || 720;
 const height = Number(job.height) || 1280;
 const duration = Math.max(1, Number(job.duration) || 15);
@@ -396,7 +396,7 @@ if (engine === 'lytune') {
   await copyDir(path.join(ENGINES, 'enrai'), serveDir);
   fs.mkdirSync(path.join(serveDir, 'assets'), { recursive: true });
   fs.writeFileSync(path.join(serveDir, 'choreography.js'), buildEnraiChoreography({ ...job, width, height, duration }));
-  fs.writeFileSync(path.join(serveDir, 'assets', 'edit_envelopes.json'), JSON.stringify(buildEnvelopes({ duration })));
+  fs.writeFileSync(path.join(serveDir, 'assets', 'edit_envelopes.json'), JSON.stringify(buildEnvelopes({ duration, fps })));
   if (job.audio && fs.existsSync(job.audio)) fs.copyFileSync(job.audio, path.join(serveDir, 'assets', 'edit.mp3'));
   const res = await renderFrames({
     serveDir, query: `capture=1&w=${width}&h=${height}`,
@@ -423,8 +423,10 @@ if (previewMode) {
   console.error(`[studio] preview ${job.preview}`);
   process.exit(0);
 }
+const audioStart = Math.max(0, Number(job.start) || 0);
 const audioArgs = job.audio && fs.existsSync(job.audio)
-  ? ['-i', job.audio, '-map', '0:v', '-map', '1:a', '-c:a', 'aac', '-b:a', '160k', '-shortest']
+  ? [...(audioStart > 0 ? ['-ss', audioStart.toFixed(3)] : []), '-i', job.audio,
+     '-t', duration.toFixed(3), '-map', '0:v', '-map', '1:a', '-c:a', 'aac', '-b:a', '160k', '-shortest']
   : [];
 const ff = spawn(FFMPEG, [
   '-y', '-loglevel', 'error', '-framerate', String(fps), '-i', path.join(framesDir, 'frame_%05d.jpg'),

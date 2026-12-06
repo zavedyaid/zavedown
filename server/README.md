@@ -17,10 +17,12 @@ belakang nginx. Isinya:
 | `GET /statushd/api/source` / `result` | stream video asli / hasil (Range) |
 | `GET /pinterest/search?q=&kind=` | hasil pencarian Pinterest (`photo`/`video`) sebagai JSON kecil |
 | `GET /lyricstyle/` | Studio Lirik (web): pilih lagu, tempel lirik, pilih gaya, render |
-| `GET /lyricstyle/api/catalog` | katalog 3 engine: `lytune` (90 variant + 30 tema + 8 fx), `enrai` (3 preset), `lite` (36 style) |
-| `GET /lyricstyle/api/styles` | katalog `lite` versi lama (`palet × layout × efek`) |
+| `GET /lyricstyle/api/catalog` | katalog 3 engine: `kode` (90 varian + 30 tema + 8 fx), `sinema` (3 preset), `cepat` (36 gaya) |
+| `GET /lyricstyle/api/styles` | katalog `cepat` versi lama (`palet × layout × efek`) |
 | `POST /lyricstyle/api/audio` | upload audio, body = file (≤32 MB) → `{audio, duration}` |
-| `POST /lyricstyle/api/render` | `{engine, variant, theme, fx, lines:[{t,text}], duration, quality, fps, audio}` → `{code}` |
+| `POST /lyricstyle/api/youtube` | `{url}` → unduh audio + caption/lirik YouTube → `{audio,title,duration,lines}` |
+| `POST /lyricstyle/api/transcribe` | `{audio,start,duration}` → lirik hasil faster-whisper `{lines}` |
+| `POST /lyricstyle/api/render` | `{engine, variant, theme, fx, lines:[{t,text}], start, duration, quality, fps, audio}` → `{code}` (fps 30/60/120) |
 | `GET /lyricstyle/api/status` / `result` | progres render / MP4 hasil |
 | `GET /lyricstyle/previews/<engine>/<variant>.jpg?theme=` | thumbnail still tiap variant/style |
 

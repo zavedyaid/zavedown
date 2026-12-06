@@ -26,7 +26,7 @@
   .card { background:var(--card); border:2px solid var(--ink); box-shadow:5px 5px 0 var(--ink); padding:14px; margin-top:16px; }
   .card h2 { font-family:Impact,"Arial Black",sans-serif; font-size:15px; letter-spacing:.5px; margin:0 0 10px; }
   label { font-size:10px; letter-spacing:.6px; color:var(--muted); display:block; margin-top:10px; }
-  input[type=text], textarea, select {
+  input[type=text], input[type=number], textarea, select {
     width:100%; margin-top:6px; padding:11px; border:2px solid var(--ink);
     background:var(--paper); font:inherit; font-size:12px; border-radius:0;
   }
@@ -67,12 +67,14 @@
   .chip .dot { width:14px; height:14px; border:1px solid rgba(0,0,0,.55); }
   .err { color:#c0261a; font-size:11px; margin-top:8px; }
   a { color:var(--accent); }
+  .hint { font-size:10px; color:var(--muted); margin-top:6px; }
+  input[type=range] { width:100%; margin-top:8px; }
 </style>
 </head>
 <body>
 <div class="wrap">
   <header>
-    <div class="mark">LV</div>
+    <div class="mark">ZL</div>
     <div>
       <h1>STUDIO LIRIK</h1>
       <div class="sub">Lagu + lirik jadi video 9:16. Dirender di server, bukan di HP.</div>
@@ -81,15 +83,45 @@
 
   <div class="card">
     <h2>1 · AUDIO</h2>
-    <label>FILE LAGU (mp3 / m4a / wav / flac) — boleh kosong kalau mau video tanpa suara</label>
-    <input id="audio" type="file" accept="audio/*">
-    <div id="audioInfo" class="sub" style="margin-top:6px"></div>
+    <div class="tabs" id="srcTabs" style="margin-bottom:10px">
+      <button class="tab sel" data-src="file">FILE LAGU</button>
+      <button class="tab" data-src="yt">DARI YOUTUBE</button>
+    </div>
+
+    <div id="srcFile">
+      <label>MP3 / M4A / WAV / FLAC — boleh kosong kalau mau video tanpa suara</label>
+      <input id="audio" type="file" accept="audio/*">
+      <div id="audioInfo" class="sub" style="margin-top:6px"></div>
+    </div>
+
+    <div id="srcYt" style="display:none">
+      <label>LINK YOUTUBE (lagu + liriknya diambil otomatis)</label>
+      <input id="ytUrl" type="text" placeholder="https://youtu.be/...">
+      <button id="ytGo" class="ghost">AMBIL LAGU + LIRIK</button>
+      <div id="ytInfo" class="sub" style="margin-top:6px"></div>
+    </div>
+
+    <label>DETEKSI LIRIK DARI AUDIO (whisper, tanpa lirik manual)</label>
+    <button id="detect" class="ghost">DETEKSI LIRIK</button>
+    <div id="detectInfo" class="sub" style="margin-top:6px"></div>
   </div>
 
   <div class="card">
-    <h2>2 · LIRIK</h2>
+    <h2>2 · LIRIK &amp; DURASI</h2>
     <label>LRC BERTIMESTAMP ATAU LIRIK POLOS (dibagi rata sepanjang lagu)</label>
     <textarea id="lyrics" placeholder="[00:12.40] Baris pertama&#10;[00:16.10] Baris kedua&#10;&#10;atau tempel lirik polos tanpa timestamp."></textarea>
+    <div class="row">
+      <div>
+        <label>MULAI DARI DETIK</label>
+        <input id="start" type="number" min="0" step="0.1" value="0">
+      </div>
+      <div>
+        <label>DURASI VIDEO (10-60 detik)</label>
+        <input id="dur" type="number" min="10" max="60" step="1" value="30">
+      </div>
+    </div>
+    <input id="durRange" type="range" min="10" max="60" step="1" value="30">
+    <div class="hint" id="segInfo">Lirik yang masuk segmen ini: -</div>
     <label>JUDUL / NAMA FILE</label>
     <input id="title" type="text" value="lirik">
     <div class="row">
@@ -99,7 +131,7 @@
       </div>
       <div>
         <label>FPS</label>
-        <select id="fps"><option value="30">30</option><option value="60">60</option></select>
+        <select id="fps"><option value="30">30</option><option value="60">60</option><option value="120">120</option></select>
       </div>
     </div>
   </div>
@@ -111,11 +143,11 @@
     <div id="variantLabel" class="sub" style="margin-top:10px"></div>
     <div id="grid" class="grid"></div>
     <div id="themeWrap" style="display:none">
-      <label>TEMA WARNA (30 tema dari Lytune)</label>
+      <label>TEMA WARNA</label>
       <div class="chips" id="themes"></div>
     </div>
     <div id="fxWrap" style="display:none">
-      <label>EFEK KAMERA / FRAME (8 pilihan)</label>
+      <label>EFEK KAMERA / FRAME</label>
       <div class="chips" id="fx"></div>
     </div>
     <div class="bar" id="bar"><i></i></div>
@@ -140,13 +172,16 @@ let variant = null;
 let theme = null;
 let fx = 'none';
 let lastUrl = '';
+let source = 'file';
+let audioId = null;      // audio yang sudah di server
+let audioDur = 0;        // durasi lagu
+let lines = [];          // baris bertimestamp absolut (detik di lagu)
 
 function fmt(s) {
   s = Math.max(0, Number(s) || 0);
   return Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
 }
 
-// Mesin render: Lytune (90 variant x 30 tema x 8 fx), Enrai 3D, Cepat (PIL).
 async function loadCatalog() {
   const res = await fetch(API + '/api/catalog');
   const json = await res.json();
@@ -160,7 +195,7 @@ async function loadCatalog() {
     b.onclick = () => pickEngine(e.id);
     tabs.appendChild(b);
   });
-  pickEngine('lytune');
+  pickEngine(catalog[0] && catalog[0].id);
 }
 
 function pickEngine(id) {
@@ -169,12 +204,8 @@ function pickEngine(id) {
   theme = engine.themes[0] && engine.themes[0].id;
   fx = 'none';
   [...$('engines').children].forEach((b, i) => b.classList.toggle('sel', catalog[i].id === engine.id));
-  $('engineNote').textContent = engine.id === 'lytune'
-    ? '90 gaya tulis kode (seperti VS Code, terminal, diff PR) x 30 tema x 8 efek. Render 60 detik ± 2 menit.'
-    : engine.id === 'enrai'
-      ? 'Monitor OLED 3D dengan kamera sinematik. Tanpa GPU, render 3D ini lambat — dibatasi 10 detik.'
-      : '36 gaya ringan, render paling cepat (± 15 detik untuk 60 detik video).';
-  $('variantLabel').textContent = engine.id === 'lite' ? 'STYLE' : engine.id === 'enrai' ? 'PRESET' : 'VARIANT';
+  $('engineNote').textContent = engine.note || '';
+  $('variantLabel').textContent = engine.kind === 'lite' ? 'GAYA' : engine.kind === 'cinema' ? 'PRESET' : 'VARIAN';
   $('themeWrap').style.display = engine.themes.length ? 'block' : 'none';
   $('fxWrap').style.display = engine.fx.length ? 'block' : 'none';
   renderGrid();
@@ -188,7 +219,7 @@ function renderGrid() {
   (engine.variants || []).forEach((v) => {
     const el = document.createElement('div');
     el.className = 'style';
-    const label = engine.id === 'lite' ? v.palette + ' · ' + v.layout : v.name || v.id;
+    const label = engine.kind === 'lite' ? v.palette + ' · ' + v.layout : v.name || v.id;
     el.innerHTML = '<img loading="lazy" src="' + API + '/previews/' + engine.id + '/' + v.id + '.jpg" alt=""><span>' + label + '</span>';
     el.onclick = () => {
       [...grid.children].forEach((n) => n.classList.remove('sel'));
@@ -243,6 +274,29 @@ function parseLyrics(text, duration) {
   return plain.map((text, i) => ({ t: i * per, text }));
 }
 
+function linesToText(list) {
+  return list.map((l) => {
+    const m = Math.floor(l.t / 60);
+    const s = (l.t % 60).toFixed(2).padStart(5, '0');
+    return '[' + String(m).padStart(2, '0') + ':' + s + '] ' + l.text;
+  }).join('\n');
+}
+
+function refreshSegmentInfo() {
+  const start = Number($('start').value) || 0;
+  const dur = Number($('dur').value) || 30;
+  const inWin = lines.filter((l) => l.t >= start && l.t <= start + dur);
+  const text = inWin.length
+    ? 'Lirik yang masuk segmen ini: ' + inWin.length + ' baris (mulai ' + fmt(start) + ' → ' + fmt(start + dur) + ')'
+    : (lines.length ? 'Tidak ada baris di segmen ini — geser "mulai" atau perbesar durasi.' : 'Lirik yang masuk segmen ini: -');
+  $('segInfo').textContent = text;
+}
+
+function syncLinesFromTextarea() {
+  lines = parseLyrics($('lyrics').value, audioDur);
+  refreshSegmentInfo();
+}
+
 function setStatus(text, pct) {
   $('status').textContent = text || '';
   const bar = $('bar');
@@ -265,30 +319,109 @@ async function upload(file, onProgress) {
   });
 }
 
+async function ensureAudio(onProgress) {
+  if (audioId) return audioId;
+  if (source === 'yt') throw new Error('Ambil lagu dari YouTube dulu.');
+  const file = $('audio').files[0];
+  if (!file) return null;
+  setStatus('Upload audio…', 0);
+  const up = await upload(file, (p) => onProgress && onProgress(p));
+  audioId = up.audio;
+  audioDur = up.duration;
+  setStatus('Audio siap (' + fmt(audioDur) + ')', .3);
+  return audioId;
+}
+
+// ── sumber: file / youtube ────────────────────────────────────────────────
+document.querySelectorAll('#srcTabs .tab').forEach((b) => {
+  b.onclick = () => {
+    source = b.dataset.src;
+    document.querySelectorAll('#srcTabs .tab').forEach((x) => x.classList.toggle('sel', x === b));
+    $('srcFile').style.display = source === 'file' ? 'block' : 'none';
+    $('srcYt').style.display = source === 'yt' ? 'block' : 'none';
+  };
+});
+
+$('audio').onchange = () => {
+  const f = $('audio').files[0];
+  audioId = null; audioDur = 0;
+  $('audioInfo').textContent = f ? f.name + ' · ' + Math.round(f.size / 1024) + ' KB' : '';
+};
+
+$('ytGo').onclick = async () => {
+  const url = $('ytUrl').value.trim();
+  if (!url) { $('ytInfo').textContent = 'Tempel link YouTube dulu.'; return; }
+  $('ytGo').disabled = true;
+  $('ytInfo').textContent = 'Mengambil audio + lirik… (bisa 20-40 detik)';
+  try {
+    const res = await fetch(API + '/api/youtube', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url }),
+    });
+    const j = await res.json();
+    if (!res.ok) throw new Error(j.error || ('Server balas ' + res.status));
+    audioId = j.audio;
+    audioDur = j.duration;
+    lines = j.lines || [];
+    if (!$('title').value || $('title').value === 'lirik') $('title').value = (j.title || 'lirik').slice(0, 40);
+    $('lyrics').value = linesToText(lines);
+    $('ytInfo').textContent = (j.title || '') + ' · ' + fmt(j.duration) + ' · lirik: ' +
+      (j.source === 'whisper' ? 'deteksi audio' : (j.captionLang || '?') + (j.source === 'auto-caption' ? ' (otomatis)' : ''));
+    if (Number($('start').value) === 0 && j.duration > 60) $('start').value = String(Math.round(Math.min(j.duration * 0.15, 60)));
+    refreshSegmentInfo();
+  } catch (e) {
+    $('ytInfo').textContent = 'Gagal: ' + (e.message || e);
+  } finally {
+    $('ytGo').disabled = false;
+  }
+};
+
+$('detect').onclick = async () => {
+  $('detect').disabled = true;
+  $('detectInfo').textContent = 'Mendeteksi lirik dari audio… (30-90 detik)';
+  try {
+    const id = await ensureAudio();
+    if (!id) throw new Error('Pilih lagu dulu.');
+    const res = await fetch(API + '/api/transcribe', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ audio: id, start: Number($('start').value) || 0, duration: Math.min(audioDur || 90, 120) }),
+    });
+    const j = await res.json();
+    if (!res.ok) throw new Error(j.error || ('Server balas ' + res.status));
+    lines = (j.lines || []).map((l) => ({ t: l.t, text: l.text }));
+    $('lyrics').value = linesToText(lines);
+    $('detectInfo').textContent = 'Terdeteksi ' + lines.length + ' baris (' + (j.language || '?') + ', ' + (j.seconds || '?') + ' detik).';
+    refreshSegmentInfo();
+  } catch (e) {
+    $('detectInfo').textContent = 'Gagal: ' + (e.message || e);
+  } finally {
+    $('detect').disabled = false;
+  }
+};
+
+// ── segmen + fps ─────────────────────────────────────────────────────────
+$('start').oninput = refreshSegmentInfo;
+$('dur').oninput = () => { $('durRange').value = $('dur').value; refreshSegmentInfo(); };
+$('durRange').oninput = () => { $('dur').value = $('durRange').value; refreshSegmentInfo(); };
+$('lyrics').oninput = syncLinesFromTextarea;
+
 $('go').onclick = async () => {
   $('err').textContent = '';
   const btn = $('go');
   btn.disabled = true;
   try {
-    const file = $('audio').files[0];
-    let duration = 0, audioId = null;
-    if (file) {
-      setStatus('Upload audio…', 0);
-      const up = await upload(file, (p) => setStatus('Upload audio ' + Math.round(p * 100) + '%', p * .5));
-      audioId = up.audio; duration = up.duration;
-      setStatus('Audio siap (' + fmt(duration) + ')', .5);
-    }
-    const lines = parseLyrics($('lyrics').value, duration);
+    const id = await ensureAudio((p) => setStatus('Upload audio ' + Math.round(p * 100) + '%', p * .5));
+    lines = parseLyrics($('lyrics').value, audioDur || 0);
     if (!lines.length) throw new Error('Lirik masih kosong.');
-    let dur = duration > 0 ? duration : lines[lines.length - 1].t + 4;
-    if (engine.id === 'enrai') dur = Math.min(dur, 10);
+    const start = Math.max(0, Number($('start').value) || 0);
+    let dur = Math.max(10, Math.min(60, Number($('dur').value) || 30));
+    if (engine.kind === 'cinema') dur = Math.min(dur, 10);
     setStatus('Minta render…', .55);
     const res = await fetch(API + '/api/render', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        engine: engine.id, variant, theme, fx, audio: audioId, quality: $('quality').value,
-        fps: Number($('fps').value), duration: dur, title: $('title').value || 'lirik',
+        engine: engine.id, variant, theme, fx, audio: id, quality: $('quality').value,
+        fps: Number($('fps').value), start, duration: dur, title: $('title').value || 'lirik',
         artist: 'ZaveDyaID', lines,
       }),
     });
@@ -304,20 +437,20 @@ $('go').onclick = async () => {
 };
 
 async function poll(code) {
-  for (let i = 0; i < 600; i++) {
+  for (let i = 0; i < 900; i++) {
     const res = await fetch(API + '/api/status?code=' + encodeURIComponent(code));
     const st = await res.json();
     if (st.state === 'done') {
       lastUrl = API + '/api/result?code=' + encodeURIComponent(code);
       $('out').src = lastUrl;
-      $('meta').textContent = 'Render ' + (st.seconds || '?') + ' detik · ' + $('quality').value + 'p';
+      $('meta').textContent = 'Render ' + (st.seconds || '?') + ' detik · ' + $('quality').value + 'p · ' + $('fps').value + ' fps';
       $('outCard').style.display = 'block';
       $('out').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
       setStatus('Selesai.', 1);
       return;
     }
     if (st.state === 'error') throw new Error(st.error || 'Render gagal di server');
-    setStatus('Dirender di server… ' + Math.round(55 + Math.min(i, 30)) + '%', .55 + Math.min(i, 30) / 100);
+    setStatus('Dirender di server… ' + Math.round(55 + Math.min(i, 40)) + '%', .55 + Math.min(i, 40) / 200);
     await new Promise((r) => setTimeout(r, 1000));
   }
   throw new Error('Render kelamaan — coba durasi lebih pendek.');
@@ -331,12 +464,9 @@ $('dl').onclick = () => {
   a.click();
 };
 
-$('audio').onchange = () => {
-  const f = $('audio').files[0];
-  $('audioInfo').textContent = f ? f.name + ' · ' + Math.round(f.size / 1024) + ' KB' : '';
-};
-
-loadCatalog().catch((e) => { $('err').textContent = 'Gagal muat katalog: ' + e.message; });
+loadCatalog()
+  .then(() => refreshSegmentInfo())
+  .catch((e) => { $('err').textContent = 'Gagal muat katalog: ' + e.message; });
 </script>
 </body>
 </html>

@@ -111,6 +111,8 @@ class LyricEngine {
   const LyricEngine({
     required this.id,
     required this.label,
+    this.kind = '',
+    this.note = '',
     this.variants = const [],
     this.themes = const [],
     this.fx = const [],
@@ -118,17 +120,28 @@ class LyricEngine {
 
   final String id;
   final String label;
+
+  /// `code` (pilihan variant+tema+fx), `cinema` (preset 3D), `lite` (36 gaya).
+  final String kind;
+
+  /// Keterangan singkat yang dikirim server (dipakai di bawah tab engine).
+  final String note;
+
   final List<LyricVariant> variants;
   final List<LyricTheme> themes;
   final List<LyricFx> fx;
 
-  bool get isLytune => id == 'lytune';
-  bool get isEnrai => id == 'enrai';
-  bool get isLite => id == 'lite';
+  String get _k => kind.isNotEmpty ? kind : id;
+
+  bool get isLytune => _k == 'code' || id == 'lytune' || id == 'kode';
+  bool get isEnrai => _k == 'cinema' || id == 'enrai' || id == 'sinema';
+  bool get isLite => _k == 'lite' || id == 'lite' || id == 'cepat';
 
   factory LyricEngine.fromJson(Map<String, dynamic> j) => LyricEngine(
     id: j['id']?.toString() ?? '',
     label: j['label']?.toString() ?? j['id']?.toString() ?? '',
+    kind: j['kind']?.toString() ?? '',
+    note: j['note']?.toString() ?? '',
     variants: _parseList(
       j['variants'],
       LyricVariant.fromJson,

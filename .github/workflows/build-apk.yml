@@ -220,10 +220,14 @@ jobs:
             - **Update kecil**: rilis menyertakan delta bsdiff per ABI untuk beberapa versi sebelumnya, jadi update cuma ±2 MB
               (patch diterapkan di HP ke APK yang sedang terpasang, dan tetap kecil walau kamu lewat satu versi), bukan 20 MB.
             - **Profil + komentar**: avatar channel, statistik, dan komentar teratas (YouTube & TikTok).
-            - **Studio Lirik**: pilih lagu + tempel lirik, lalu pilih gayanya — **90 variant tulis kode**
-              (VS Code, terminal, diff PR, notifikasi, dll) × **30 tema** × **8 efek kamera**,
-              atau monitor **3D Enrai**, atau 36 gaya ringan. Frame dirender di server ZaveDown —
-              video 60 detik jadi MP4 720p/1080p dalam **± 2 menit**, bukan 15-30 menit.
+            - **Studio Lirik**: pilih lagu dari HP **atau tempel link YouTube** — audionya diambil
+              plus liriknya yang sudah sesuai (caption resmi/otomatis, atau deteksi audio kalau
+              tidak ada caption). Lirik juga bisa **dideteksi langsung dari lagu** yang kamu kirim.
+              Atur **detik mulai + durasi 10-60 detik** (liriknya ikut digeser ke segmen itu),
+              lalu pilih gayanya — **90 gaya tulis kode** (VS Code, terminal, diff PR, dll)
+              × **30 tema** × **8 efek kamera**, atau **Sinema 3D**, atau 36 gaya ringan.
+              **FPS 30/60/120**, kualitas 720p/1080p. Frame dirender di server ZaveDown —
+              MP4 10-60 detik jadi dalam hitungan detik sampai 2 menit, bukan 15-30 menit.
             - **Postingan slide**: **download ZIP** semua foto, atau **render jadi video MP4** langsung di HP.
             - **Video player lengkap**: play/pause, geser timeline, ±10 detik, volume + mute, mode isi layar.
             - **Status HD**: upload video di app, pilih 1080p/720p 60fps, bot WhatsApp kirim hasilnya balik.

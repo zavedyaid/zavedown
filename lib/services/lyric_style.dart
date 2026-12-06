@@ -8,7 +8,12 @@ import 'http_client.dart';
 
 /// Satu style video lirik dari katalog server (palet x layout x efek).
 class LyricStyle {
-  const LyricStyle({required this.id, required this.palette, required this.layout, required this.fx});
+  const LyricStyle({
+    required this.id,
+    required this.palette,
+    required this.layout,
+    required this.fx,
+  });
 
   final String id;
   final String palette;
@@ -16,50 +21,59 @@ class LyricStyle {
   final String fx;
 
   factory LyricStyle.fromJson(Map<String, dynamic> j) => LyricStyle(
-        id: j['id']?.toString() ?? '',
-        palette: j['palette']?.toString() ?? '',
-        layout: j['layout']?.toString() ?? '',
-        fx: j['fx']?.toString() ?? 'none',
-      );
+    id: j['id']?.toString() ?? '',
+    palette: j['palette']?.toString() ?? '',
+    layout: j['layout']?.toString() ?? '',
+    fx: j['fx']?.toString() ?? 'none',
+  );
 
   String get paletteLabel => switch (palette) {
-        'oled' => 'OLED',
-        'neon' => 'Neon',
-        'cream' => 'Krem',
-        'forest' => 'Hutan',
-        'sunset' => 'Senja',
-        'mono' => 'Mono',
-        _ => palette,
-      };
+    'oled' => 'OLED',
+    'neon' => 'Neon',
+    'cream' => 'Krem',
+    'forest' => 'Hutan',
+    'sunset' => 'Senja',
+    'mono' => 'Mono',
+    _ => palette,
+  };
 
   String get layoutLabel => switch (layout) {
-        'center' => 'Tengah',
-        'code' => 'Editor',
-        'tag' => 'Judul',
-        _ => layout,
-      };
+    'center' => 'Tengah',
+    'code' => 'Editor',
+    'tag' => 'Judul',
+    _ => layout,
+  };
 
   String get fxLabel => fx == 'glow' ? 'Glow' : 'Polos';
 }
 
 /// Audio yang sudah diunggah; [id] dipakai saat minta render.
 class LyricAudio {
-  const LyricAudio({required this.id, required this.duration, required this.bytes});
+  const LyricAudio({
+    required this.id,
+    required this.duration,
+    required this.bytes,
+  });
 
   final String id;
   final double duration;
   final int bytes;
 
   factory LyricAudio.fromJson(Map<String, dynamic> j) => LyricAudio(
-        id: j['audio']?.toString() ?? '',
-        duration: (j['duration'] as num?)?.toDouble() ?? 0,
-        bytes: (j['bytes'] as num?)?.toInt() ?? 0,
-      );
+    id: j['audio']?.toString() ?? '',
+    duration: (j['duration'] as num?)?.toDouble() ?? 0,
+    bytes: (j['bytes'] as num?)?.toInt() ?? 0,
+  );
 }
 
 /// Status job render di server.
 class LyricJob {
-  const LyricJob({required this.code, required this.state, this.error, this.seconds});
+  const LyricJob({
+    required this.code,
+    required this.state,
+    this.error,
+    this.seconds,
+  });
 
   final String code;
   final String state;
@@ -70,11 +84,64 @@ class LyricJob {
   bool get failed => state == 'error';
 
   factory LyricJob.fromJson(Map<String, dynamic> j) => LyricJob(
-        code: j['code']?.toString() ?? '',
-        state: j['state']?.toString() ?? '',
-        error: j['error']?.toString(),
-        seconds: (j['seconds'] as num?)?.toInt(),
-      );
+    code: j['code']?.toString() ?? '',
+    state: j['state']?.toString() ?? '',
+    error: j['error']?.toString(),
+    seconds: (j['seconds'] as num?)?.toInt(),
+  );
+}
+
+/// Hasil "ambil lagu dari YouTube": audio di server + lirik yang sudah sesuai.
+class LyricTrack {
+  const LyricTrack({
+    required this.audio,
+    required this.title,
+    required this.duration,
+    required this.lines,
+    this.source = 'none',
+    this.captionLang,
+  });
+
+  final String audio;
+  final String title;
+  final double duration;
+  final List<MapEntry<double, String>> lines;
+
+  /// `caption` (subtitle resmi), `auto-caption` (otomatis YouTube), `whisper`.
+  final String source;
+  final String? captionLang;
+
+  String get sourceLabel => switch (source) {
+    'caption' => 'lirik resmi${captionLang == null ? '' : ' ($captionLang)'}',
+    'auto-caption' =>
+      'caption otomatis${captionLang == null ? '' : ' ($captionLang)'}',
+    'whisper' => 'deteksi audio',
+    _ => 'tanpa lirik',
+  };
+
+  factory LyricTrack.fromJson(Map<String, dynamic> j) => LyricTrack(
+    audio: j['audio']?.toString() ?? '',
+    title: j['title']?.toString() ?? '',
+    duration: (j['duration'] as num?)?.toDouble() ?? 0,
+    source: j['source']?.toString() ?? 'none',
+    captionLang: j['captionLang']?.toString(),
+    lines: parseLineList(j['lines']),
+  );
+}
+
+/// Ubah `[{t, text}]` dari server jadi baris bertimestamp.
+List<MapEntry<double, String>> parseLineList(Object? raw) {
+  if (raw is! List) return const [];
+  final out = <MapEntry<double, String>>[];
+  for (final item in raw) {
+    if (item is! Map) continue;
+    final t = (item['t'] as num?)?.toDouble();
+    final text = item['text']?.toString();
+    if (t == null || text == null || text.trim().isEmpty) continue;
+    out.add(MapEntry(t, text.trim()));
+  }
+  out.sort((a, b) => a.key.compareTo(b.key));
+  return out;
 }
 
 /// Client Studio Lirik (server/lyricstyle.js).
@@ -97,10 +164,16 @@ class LyricStyleApi {
   Future<List<LyricStyle>> styles() async {
     final json = await _json('$base/api/styles');
     final list = (json?['styles'] as List?) ?? const [];
-    return list.whereType<Map<String, dynamic>>().map(LyricStyle.fromJson).toList();
+    return list
+        .whereType<Map<String, dynamic>>()
+        .map(LyricStyle.fromJson)
+        .toList();
   }
 
-  Future<LyricAudio> uploadAudio(File file, {void Function(double progress)? onProgress}) async {
+  Future<LyricAudio> uploadAudio(
+    File file, {
+    void Function(double progress)? onProgress,
+  }) async {
     final total = await file.length();
     if (total <= 0) throw HttpError('File audio kosong');
     final uri = Uri.parse('$base/api/audio');
@@ -109,9 +182,14 @@ class LyricStyleApi {
 
     try {
       final res = await _client.send(req).timeout(const Duration(minutes: 3));
-      final body = await res.stream.bytesToString().timeout(const Duration(seconds: 60));
+      final body = await res.stream.bytesToString().timeout(
+        const Duration(seconds: 60),
+      );
       if (res.statusCode != 200) {
-        throw HttpError(_errorOf(body) ?? 'Upload audio gagal (${res.statusCode})', res.statusCode);
+        throw HttpError(
+          _errorOf(body) ?? 'Upload audio gagal (${res.statusCode})',
+          res.statusCode,
+        );
       }
       return LyricAudio.fromJson(jsonDecode(body) as Map<String, dynamic>);
     } on TimeoutException {
@@ -128,13 +206,15 @@ class LyricStyleApi {
     String artist = 'ZaveDyaID',
     required List<MapEntry<double, String>> lines,
     required double duration,
+    double start = 0,
     String? audio,
     String quality = '720',
     int fps = 30,
     String title = 'lirik',
   }) async {
     final chosen = variant ?? style;
-    if (chosen == null || chosen.isEmpty) throw HttpError('Pilih gaya render dulu');
+    if (chosen == null || chosen.isEmpty)
+      throw HttpError('Pilih gaya render dulu');
     final json = await _json(
       '$base/api/render',
       method: 'POST',
@@ -150,6 +230,7 @@ class LyricStyleApi {
         'artist': artist,
         'quality': quality,
         'fps': fps,
+        'start': start,
         'duration': duration,
         'title': title,
         'audio': ?audio,
@@ -163,22 +244,79 @@ class LyricStyleApi {
     return LyricJob(code: code, state: 'queued');
   }
 
+  /// Ambil audio + lirik dari link YouTube (audio disimpan di server).
+  Future<LyricTrack> fromYoutube(
+    String url, {
+    String? lang,
+    bool transcribe = true,
+  }) async {
+    final json = await _json(
+      '$base/api/youtube',
+      method: 'POST',
+      body: jsonEncode({
+        'url': url,
+        if (lang != null) 'lang': lang,
+        'transcribe': transcribe,
+      }),
+      timeout: const Duration(minutes: 5),
+    );
+    if (json == null) throw HttpError('Server tidak membalas');
+    return LyricTrack.fromJson(json);
+  }
+
+  /// Deteksi lirik dari audio yang sudah di server (faster-whisper).
+  Future<List<MapEntry<double, String>>> transcribe({
+    required String audio,
+    double start = 0,
+    double duration = 0,
+    String? lang,
+  }) async {
+    final json = await _json(
+      '$base/api/transcribe',
+      method: 'POST',
+      body: jsonEncode({
+        'audio': audio,
+        'start': start,
+        'duration': duration,
+        if (lang != null && lang.isNotEmpty) 'lang': lang,
+      }),
+      timeout: const Duration(minutes: 8),
+    );
+    return parseLineList(json?['lines']);
+  }
+
   Future<LyricJob> status(String code) async {
-    final json = await _json('$base/api/status?code=${Uri.encodeQueryComponent(code)}');
+    final json = await _json(
+      '$base/api/status?code=${Uri.encodeQueryComponent(code)}',
+    );
     return LyricJob.fromJson(json ?? const {});
   }
 
-  String resultUrl(String code) => '$base/api/result?code=${Uri.encodeQueryComponent(code)}';
+  String resultUrl(String code) =>
+      '$base/api/result?code=${Uri.encodeQueryComponent(code)}';
 
-  Future<Map<String, dynamic>?> _json(String url, {String method = 'GET', String? body}) async {
+  Future<Map<String, dynamic>?> _json(
+    String url, {
+    String method = 'GET',
+    String? body,
+    Duration timeout = const Duration(seconds: 45),
+  }) async {
     final uri = Uri.parse(url);
-    final res = await (method == 'POST'
-            ? _client.post(uri, headers: {'Content-Type': 'application/json'}, body: body)
-            : _client.get(uri))
-        .timeout(const Duration(seconds: 45));
+    final res =
+        await (method == 'POST'
+                ? _client.post(
+                    uri,
+                    headers: {'Content-Type': 'application/json'},
+                    body: body,
+                  )
+                : _client.get(uri))
+            .timeout(timeout);
     final text = utf8.decode(res.bodyBytes);
     if (res.statusCode != 200 && res.statusCode != 202) {
-      throw HttpError(_errorOf(text) ?? 'Server balas ${res.statusCode}', res.statusCode);
+      throw HttpError(
+        _errorOf(text) ?? 'Server balas ${res.statusCode}',
+        res.statusCode,
+      );
     }
     final decoded = jsonDecode(text);
     return decoded is Map<String, dynamic> ? decoded : null;
@@ -204,7 +342,13 @@ class LyricStyleApi {
 
 /// Upload audio dengan backpressure: progres = byte yang benar-benar terkirim.
 class _AudioUploadRequest extends http.BaseRequest {
-  _AudioUploadRequest(super.method, super.url, this.file, this.total, this.onProgress);
+  _AudioUploadRequest(
+    super.method,
+    super.url,
+    this.file,
+    this.total,
+    this.onProgress,
+  );
 
   final File file;
   final int total;

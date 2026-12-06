@@ -9,11 +9,16 @@ library;
 /// Satu baris lirik + waktu mulainya (detik).
 typedef LyricLine = MapEntry<double, String>;
 
-final RegExp _stamp = RegExp(r'^\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]\s*(.*)$');
+final RegExp _stamp = RegExp(
+  r'^\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]\s*(.*)$',
+);
 
 /// Tag metadata LRC (`[ar:Artis]`, `[ti:Judul]`, `[offset:250]`, ...).
 /// Bukan lirik — harus dibuang sebelum baris polos dibagi rata.
-final RegExp _idTag = RegExp(r'^\[(ar|ti|al|au|by|offset|length|re|ve|tool):.*\]$', caseSensitive: false);
+final RegExp _idTag = RegExp(
+  r'^\[(ar|ti|al|au|by|offset|length|re|ve|tool):.*\]$',
+  caseSensitive: false,
+);
 
 /// Parse teks lirik jadi baris bertimestamp, urut naik, tanpa baris kosong.
 ///
@@ -57,9 +62,7 @@ List<LyricLine> parseLyrics(String text, {double? duration}) {
 
   if (plain.isEmpty) return const [];
   final per = duration != null && duration > 0 ? duration / plain.length : 3.5;
-  return [
-    for (var i = 0; i < plain.length; i++) LyricLine(i * per, plain[i]),
-  ];
+  return [for (var i = 0; i < plain.length; i++) LyricLine(i * per, plain[i])];
 }
 
 /// Buang entri dengan waktu sama (LRC sering punya terjemahan dobel).
@@ -75,8 +78,33 @@ List<LyricLine> _dedupe(List<LyricLine> lines) {
   return out;
 }
 
+/// Kebalikan [parseLyrics]: baris bertimestamp -> teks LRC `[mm:ss.xx] teks`.
+///
+/// Dipakai untuk menulis hasil caption/whisper ke kotak lirik, supaya user
+/// masih bisa menggeser satu baris sebelum render.
+String formatLrc(List<LyricLine> lines) {
+  final b = StringBuffer();
+  for (final line in lines) {
+    final total = line.key < 0 ? 0.0 : line.key;
+    final min = total ~/ 60;
+    var sec = ((total - min * 60) * 100).round() / 100;
+    var mm = min;
+    if (sec >= 60) {
+      mm += 1;
+      sec -= 60;
+    }
+    final secText = sec.toStringAsFixed(2).padLeft(5, '0');
+    b.writeln('[${mm.toString().padLeft(2, '0')}:$secText] ${line.value}');
+  }
+  return b.toString().trimRight();
+}
+
 /// Lama tayang video: baris terakhir dapat [tail] detik, dibatasi [fallbackMin].
-double lyricDuration(List<LyricLine> lines, {double tail = 4, double fallbackMin = 8}) {
+double lyricDuration(
+  List<LyricLine> lines, {
+  double tail = 4,
+  double fallbackMin = 8,
+}) {
   if (lines.isEmpty) return fallbackMin;
   final last = lines.last.key + tail;
   return last < fallbackMin ? fallbackMin : last;
@@ -86,7 +114,10 @@ double lyricDuration(List<LyricLine> lines, {double tail = 4, double fallbackMin
 const kMinLineGap = 0.4;
 
 /// Buang baris yang jaraknya terlalu rapat supaya tidak berkedip di video.
-List<LyricLine> smoothLines(List<LyricLine> lines, {double minGap = kMinLineGap}) {
+List<LyricLine> smoothLines(
+  List<LyricLine> lines, {
+  double minGap = kMinLineGap,
+}) {
   final out = <LyricLine>[];
   for (final line in lines) {
     if (out.isNotEmpty && line.key - out.last.key < minGap) continue;

@@ -1,8 +1,9 @@
 'use strict';
-// Studio Lirik v3 — tiga engine:
-//   lytune : 90 variant x 30 tema x 8 FX, dirender di Chrome headless (studio.mjs)
-//   enrai  : 3D VS Code kinetic typography (lyricsenrai), WebGL, berat
-//   lite   : renderer PIL lama (36 style, paling cepat)
+// Studio Lirik v4 — tiga engine dengan nama netral:
+//   kode   : 90 varian tulis-kode x 30 tema x 8 fx (Chrome headless, studio.mjs)
+//   sinema : 3D kinetic typography (Chrome headless + WebGL, berat, maks 10 detik)
+//   cepat  : renderer PIL lama (36 gaya, paling ringan)
+// Id lama (lytune/enrai/lite) tetap diterima sebagai alias supaya APK lama jalan.
 // Job disimpan di spool, render jalan di background, klien polling status.
 const fs = require('node:fs');
 const path = require('node:path');
@@ -18,14 +19,25 @@ const FFMPEG = process.env.FFMPEG || '/root/.hermes/tools/ffmpeg-9.0.1-linux-x64
 const FFPROBE = process.env.FFPROBE || '/root/.hermes/tools/ffmpeg-9.0.1-linux-x64/bin/ffprobe';
 const PY = process.env.LYRIC_PY || '/root/.hermes/tools/python-3.14.9+20261021-linux-x64/bin/python3';
 const PY_SITE = process.env.LYRIC_SITE || '/root/.hermes/installs/8a4017c4cabfe15f/environments/392ac47c1307469b82c471e691a25510/venv/lib/python3.14/site-packages';
-const PY_ENV = { ...process.env, PYTHONPATH: PY_SITE, PYTHONNOUSERSITE: '1' };
+const PY_ENV = { ...process.env, PYTHONPATH: PY_SITE, PYTHONNOUSERSITE: '1', FFMPEG };
 const NODE = process.env.NODE_BIN || process.execPath;
 const STUDIO = path.join(DIR, 'studio.mjs');
+const TRANSCRIBE = path.join(DIR, 'transcribe.py');
+const YTDLP = process.env.YTDLP || '/root/.hermes/tools/python-3.14.9+20261021-linux-x64/bin/yt-dlp';
+const FFMPEG_DIR = path.dirname(FFMPEG);
 
-const MAX_DUR = { lytune: 120, enrai: 10, lite: 120 };
+const MAX_DUR = { kode: 120, sinema: 10, cepat: 120 };
 const MAX_AUDIO = 32 * 1024 * 1024;
 const KEEP_MS = 2 * 60 * 60 * 1000;
 const jobs = new Map();
+
+// Nama engine yang tampil di app. Id lama dipertahankan sebagai alias.
+const ENGINE_ALIAS = { lytune: 'kode', enrai: 'sinema', lite: 'cepat' };
+function canonEngine(x) {
+  const k = String(x || '').toLowerCase();
+  if (ENGINE_ALIAS[k]) return ENGINE_ALIAS[k];
+  return ['kode', 'sinema', 'cepat'].includes(k) ? k : 'cepat';
+}
 
 // ── katalog ────────────────────────────────────────────────────────────────
 const VARIANTS = JSON.parse(fs.readFileSync(path.join(ENGINES_DIR, 'lytune', 'variants.json'), 'utf8'));
@@ -41,7 +53,7 @@ const FX = [
   { id: 'cinema-239', name: 'Cinema 2.39:1' },
 ];
 const ENRAI_PRESETS = [
-  { id: 'cinematic', name: 'Cinematic', description: 'Monitor OLED melengkung, kamera kalem, glow tipis — setelan bawaan repo.' },
+  { id: 'cinematic', name: 'Cinematic', description: 'Monitor OLED melengkung, kamera kalem, glow tipis — setelan bawaan.' },
   { id: 'dark', name: 'Dark aesthetic', description: 'Grade gelap, vignette tebal, kontras dingin.' },
   { id: 'bold', name: 'Bold handheld', description: 'Kamera lebih agresif, punch lebih keras, framing berani.' },
 ];
@@ -111,6 +123,137 @@ function audioOf(id) {
   const f = fs.readdirSync(dir).find((n) => n.startsWith('source.'));
   return f ? path.join(dir, f) : null;
 }
+
+// ── yt-dlp + caption + whisper ─────────────────────────────────────────────
+function run(cmd, args, { timeout = 180000, env = process.env, cwd } = {}) {
+  return new Promise((resolve) => {
+    const p = spawn(cmd, args, { env, cwd });
+    let out = '', err = '';
+    const timer = setTimeout(() => { try { p.kill('SIGKILL'); } catch {} }, timeout);
+    p.stdout.on('data', (d) => { if (out.length < 8e6) out += d; });
+    p.stderr.on('data', (d) => { if (err.length < 2e5) err += d; });
+    p.on('close', (code) => { clearTimeout(timer); resolve({ code, out, err }); });
+    p.on('error', (e) => { clearTimeout(timer); resolve({ code: -1, out, err: String(e.message) }); });
+  });
+}
+
+function isYoutube(u) {
+  try {
+    const h = new URL(String(u)).hostname.replace(/^www\./, '');
+    return ['youtube.com', 'm.youtube.com', 'youtu.be', 'music.youtube.com'].includes(h);
+  } catch { return false; }
+}
+
+async function ytInfo(url) {
+  const r = await run(YTDLP, ['-J', '--no-warnings', '--skip-download', '--no-playlist', url], { timeout: 120000 });
+  if (r.code !== 0) throw new Error('video tidak bisa dibaca');
+  try { return JSON.parse(r.out); } catch { throw new Error('metadata tidak valid'); }
+}
+
+// json3 (caption YouTube) -> kata bertimestamp -> baris pendek
+function captionLines(text) {
+  let j;
+  try { j = JSON.parse(text); } catch { return []; }
+  const words = [];
+  for (const e of j.events || []) {
+    for (const s of e.segs || []) {
+      const raw = String(s.utf8 || '');
+      if (!raw.trim() || raw === '\n') continue;
+      words.push({ t: (Number(e.tStartMs || 0) + Number(s.tOffsetMs || 0)) / 1000, w: raw });
+    }
+  }
+  words.sort((a, b) => a.t - b.t);
+  const clean = [];
+  for (const w of words) {
+    const prev = clean[clean.length - 1];
+    if (prev && Math.abs(prev.t - w.t) < 0.001 && prev.w === w.w) continue;
+    clean.push(w);
+  }
+  const lines = [];
+  let cur = null;
+  for (let i = 0; i < clean.length; i++) {
+    const w = clean[i];
+    if (!cur) cur = { t: w.t, text: w.w.trim() };
+    else if (/^[ ,.!?:;'"-]/.test(w.w) || /[ -']$/.test(cur.text)) cur.text += w.w;
+    else cur.text += ' ' + w.w;
+    const nxt = clean[i + 1];
+    const gap = nxt ? nxt.t - w.t : 99;
+    const txt = cur.text.trim();
+    if (!nxt || gap > 1.1 || txt.length > 42 || (txt.length > 16 && /[.,!?]$/.test(txt))) {
+      const cleanText = txt.replace(/\[[^\]]*\]/g, '').replace(/[♪♫]/g, '').replace(/\s+/g, ' ').trim();
+      if (cleanText) lines.push({ t: Math.round(cur.t * 100) / 100, text: cleanText });
+      cur = null;
+    }
+  }
+  return lines;
+}
+
+// pilih caption: bahasa asli lagu -> manual -> otomatis
+function captionOptions(meta) {
+  const out = [];
+  const add = (map, manual) => {
+    for (const [lang, list] of Object.entries(map || {})) {
+      const item = (list || []).find((x) => x.ext === 'json3') || (list || [])[0];
+      if (item && item.url) out.push({ lang, manual, url: item.url });
+    }
+  };
+  add(meta.subtitles, true);
+  add(meta.automatic_captions, false);
+  return out;
+}
+
+function pickCaption(options, lang) {
+  if (!options.length) return null;
+  const pref = [];
+  if (lang) pref.push(String(lang).toLowerCase());
+  for (const l of ['id', 'en', 'ms']) if (!pref.includes(l)) pref.push(l);
+  for (const l of pref) {
+    const manual = options.find((o) => o.lang.toLowerCase() === l && o.manual);
+    if (manual) return manual;
+    const auto = options.find((o) => o.lang.toLowerCase() === l);
+    if (auto) return auto;
+  }
+  return options.find((o) => o.manual) || options[0];
+}
+
+async function fetchCaption(url) {
+  const res = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0' } });
+  if (!res.ok) return [];
+  return captionLines(await res.text());
+}
+
+async function detectLang(file) {
+  const r = await run(PY, [TRANSCRIBE, '--detect', file], { env: PY_ENV, timeout: 120000 });
+  try { return JSON.parse(r.out).language || null; } catch { return null; }
+}
+
+async function transcribe(file, { start = 0, duration = 0, lang = '' } = {}) {
+  const args = [TRANSCRIBE, file, String(start || 0), String(duration || 0), lang || ''];
+  const r = await run(PY, args, { env: PY_ENV, timeout: 600000 });
+  let j;
+  try { j = JSON.parse(r.out); } catch { throw new Error((r.err || 'transkripsi gagal').slice(-200)); }
+  if (j.error) throw new Error(j.error);
+  return j;
+}
+
+async function downloadAudio(url, dir) {
+  fs.mkdirSync(dir, { recursive: true });
+  const args = [
+    '-f', 'bestaudio/best', '-x', '--audio-format', 'm4a', '--audio-quality', '4',
+    '--no-playlist', '--no-warnings', '--ffmpeg-location', FFMPEG_DIR,
+    '-o', path.join(dir, 'source.%(ext)s'), url];
+  // YouTube sesekali menolak permintaan pertama; satu percobaan ulang cukup.
+  let r = await run(YTDLP, args, { timeout: 300000 });
+  if (r.code !== 0) {
+    await new Promise((res) => setTimeout(res, 1200));
+    r = await run(YTDLP, args, { timeout: 300000 });
+  }
+  if (r.code !== 0) throw new Error('audio gagal diunduh: ' + (r.err || 'yt-dlp exit ' + r.code).replace(/\s+/g, ' ').slice(-160));
+  const file = fs.readdirSync(dir).find((n) => n.startsWith('source.'));
+  if (!file) throw new Error('audio tidak tersimpan');
+  return path.join(dir, file);
+}
+
 function listLiteStyles() {
   const out = spawn(PY, ['-c', 'import sys,json;sys.path.insert(0,sys.argv[1]);from styles import catalog;print(json.dumps(catalog()))', DIR], { env: PY_ENV });
   return new Promise((resolve) => {
@@ -123,10 +266,28 @@ function listLiteStyles() {
 async function catalog() {
   const lite = await listLiteStyles();
   return [
-    { id: 'lytune', label: 'Lytune', variants: lytuneVariants(), themes: lytuneThemes(), fx: FX },
-    { id: 'enrai', label: 'Enrai 3D', variants: ENRAI_PRESETS, themes: [], fx: [] },
-    { id: 'lite', label: 'Cepat', variants: lite, themes: [], fx: [] },
+    { id: 'kode', kind: 'code', label: 'Kode', note: '90 gaya tulis kode × 30 tema × 8 efek', variants: lytuneVariants(), themes: lytuneThemes(), fx: FX },
+    { id: 'sinema', kind: 'cinema', label: 'Sinema 3D', note: '3 preset 3D, maksimal 10 detik', variants: ENRAI_PRESETS, themes: [], fx: [] },
+    { id: 'cepat', kind: 'lite', label: 'Cepat', note: '36 gaya ringan, render paling kilat', variants: lite, themes: [], fx: [] },
   ];
+}
+
+// ── segmen lagu: geser + potong lirik ke jendela [start, start+duration) ────
+function segmentLines(lines, start, duration) {
+  const out = [];
+  for (const l of lines) {
+    if (l.t > start + duration) break;
+    const t = Math.round((l.t - start) * 100) / 100;
+    out.push({ t: Math.max(0, t), text: String(l.text) });
+  }
+  // buang baris dengan waktu sama (sisakan yang pertama)
+  const seen = new Set();
+  return out.filter((l) => {
+    const k = l.t.toFixed(2);
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
 }
 
 // ── preview ────────────────────────────────────────────────────────────────
@@ -136,7 +297,8 @@ function previewKey(engine, variant, theme) {
 }
 
 async function buildPreview(engine, variant, theme) {
-  const key = previewKey(engine, variant, theme);
+  const eng = canonEngine(engine);
+  const key = previewKey(eng, variant, theme);
   const file = path.join(PREVIEWS, key + '.jpg');
   if (fs.existsSync(file)) return file;
   if (previewBusy.has(key)) return previewBusy.get(key);
@@ -146,7 +308,8 @@ async function buildPreview(engine, variant, theme) {
     fs.rmSync(work, { recursive: true, force: true });
     fs.mkdirSync(work, { recursive: true });
     const job = {
-      engine, variant, theme, fx: 'none', preset: variant,
+      engine: eng === 'sinema' ? 'enrai' : 'lytune',
+      variant, theme, fx: 'none', preset: variant,
       title: 'about you', artist: 'the 1975', duration: 12, fps: 12,
       width: 480, height: 854, workers: 1, audio: null,
       lines: [
@@ -158,7 +321,7 @@ async function buildPreview(engine, variant, theme) {
       preview: file,
       previewAt: 5.5,
     };
-    if (engine === 'lite') {
+    if (eng === 'cepat') {
       // lite: satu frame PIL langsung, paling murah.
       const py = spawn(PY, ['-c', `import sys;sys.path.insert(0,sys.argv[1]);import json;from styles import catalog,render_frame
 st=[s for s in catalog() if s["id"]==sys.argv[2]][0]
@@ -186,10 +349,10 @@ function startLite(job) {
   fs.writeFileSync(linesPath, JSON.stringify(job.lines));
   const script = `import sys,json,os;sys.path.insert(0,sys.argv[1]);from render_video import render
 lines=json.load(open(sys.argv[2]))
-rc=render(lines,sys.argv[3],sys.argv[4],float(sys.argv[5]),fps=int(sys.argv[6]),W=int(sys.argv[7]),H=int(sys.argv[8]),title=sys.argv[9],audio=(sys.argv[10] or None))
+rc=render(lines,sys.argv[3],sys.argv[4],float(sys.argv[5]),fps=int(sys.argv[6]),W=int(sys.argv[7]),H=int(sys.argv[8]),title=sys.argv[9],audio=(sys.argv[10] or None),start=float(sys.argv[11] or 0))
 sys.exit(rc)`;
   const outPath = path.join(dir, 'out.mp4');
-  const args = ['-c', script, DIR, linesPath, job.variant, outPath, String(job.duration), String(job.fps), String(job.w), String(job.h), job.title || 'lirik', job.audio || ''];
+  const args = ['-c', script, DIR, linesPath, job.variant, outPath, String(job.duration), String(job.fps), String(job.w), String(job.h), job.title || 'lirik', job.audio || '', String(job.start || 0)];
   job.state = 'rendering'; job.startedAt = Date.now();
   const p = spawn(PY, args, { env: { ...PY_ENV, FFMPEG } });
   let err = '';
@@ -203,7 +366,7 @@ function startStudio(job) {
   const outPath = path.join(dir, 'out.mp4');
   const jobFile = path.join(dir, 'studio-job.json');
   fs.writeFileSync(jobFile, JSON.stringify({
-    engine: job.engine,
+    engine: job.engine === 'sinema' ? 'enrai' : 'lytune',
     variant: job.variant,
     theme: job.theme,
     fx: job.fx,
@@ -211,10 +374,11 @@ function startStudio(job) {
     title: job.title,
     artist: job.artist,
     duration: job.duration,
+    start: job.start || 0,
     fps: job.fps,
     width: job.w,
     height: job.h,
-    workers: job.engine === 'enrai' ? 2 : 2,
+    workers: 2,
     audio: job.audio,
     lines: job.lines,
     out: outPath,
@@ -268,7 +432,7 @@ async function handle(req, res, url) {
     const variant = m[2];
     const theme = url.searchParams.get('theme') || '';
     if (engine === 'lyricstyle') { json(res, 404, { error: 'tidak ada' }); return true; }
-    if (!['lytune', 'enrai', 'lite'].includes(engine)) { json(res, 404, { error: 'engine tidak dikenal' }); return true; }
+    if (!['kode', 'sinema', 'cepat', 'lytune', 'enrai', 'lite'].includes(engine)) { json(res, 404, { error: 'engine tidak dikenal' }); return true; }
     let file;
     try { file = await buildPreview(engine, variant, theme); } catch { file = null; }
     if (!file || !fs.existsSync(file)) { json(res, 404, { error: 'preview gagal' }); return true; }
@@ -316,47 +480,150 @@ async function handle(req, res, url) {
     return true;
   }
 
+  // lagu + lirik dari YouTube: unduh audio, ambil caption (atau transkripsi kalau tidak ada)
+  if (p === '/lyricstyle/api/youtube' && req.method === 'POST') {
+    let body;
+    try { body = JSON.parse(await readBody(req, 8 * 1024)); } catch { json(res, 400, { error: 'JSON tidak valid' }); return true; }
+    const target = String(body.url || '').trim();
+    if (!isYoutube(target)) { json(res, 400, { error: 'link YouTube tidak valid' }); return true; }
+    const id = crypto.randomBytes(4).toString('hex').toUpperCase();
+    const dir = path.join(AUDIO_DIR, id);
+    try {
+      const meta = await ytInfo(target);
+      const file = await downloadAudio(target, dir);
+      const info = await probe(file);
+      if (!info || !info.duration) { fs.rmSync(dir, { recursive: true, force: true }); json(res, 422, { error: 'audio tidak bisa dibaca' }); return true; }
+      const options = captionOptions(meta);
+      const lang = await detectLang(file);
+      const chosen = pickCaption(options, body.lang || lang);
+      let lines = [], source = 'none', captionLang = null;
+      if (chosen) {
+        try { lines = await fetchCaption(chosen.url); } catch { lines = []; }
+        if (lines.length) { source = chosen.manual ? 'caption' : 'auto-caption'; captionLang = chosen.lang; }
+      }
+      if (!lines.length && body.transcribe !== false) {
+        const t = await transcribe(file, { duration: Math.min(info.duration, 240), lang: body.lang || '' });
+        lines = t.lines || [];
+        source = lines.length ? 'whisper' : 'none';
+        captionLang = t.language || null;
+      }
+      fs.writeFileSync(path.join(dir, 'meta.json'), JSON.stringify({
+        ytUrl: target, title: meta.title, duration: info.duration, language: lang,
+        captions: options.map((o) => ({ lang: o.lang, manual: o.manual, url: o.url })),
+      }));
+      json(res, 200, {
+        audio: id,
+        title: String(meta.title || '').slice(0, 120),
+        duration: Math.round(info.duration * 100) / 100,
+        lines, source, captionLang, language: lang,
+        captions: options.map((o) => ({ lang: o.lang, manual: o.manual })),
+        bytes: fs.statSync(file).size,
+        stream: '/lyricstyle/api/audio?id=' + id,
+      });
+    } catch (e) {
+      fs.rmSync(dir, { recursive: true, force: true });
+      json(res, 422, { error: String((e && e.message) || e).slice(0, 200) });
+    }
+    return true;
+  }
+
+  // ganti bahasa caption untuk audio YouTube yang sudah tersimpan
+  if (p === '/lyricstyle/api/captions' && req.method === 'POST') {
+    let body;
+    try { body = JSON.parse(await readBody(req, 8 * 1024)); } catch { json(res, 400, { error: 'JSON tidak valid' }); return true; }
+    const id = String(body.audio || '');
+    const dir = path.join(AUDIO_DIR, id);
+    const metaFile = path.join(dir, 'meta.json');
+    if (!/^[A-Z0-9]{6,12}$/.test(id) || !fs.existsSync(metaFile)) { json(res, 404, { error: 'audio tidak ada' }); return true; }
+    let meta = JSON.parse(fs.readFileSync(metaFile, 'utf8'));
+    let wanted = String(body.lang || '').toLowerCase();
+    let hit = meta.captions.find((c) => c.lang.toLowerCase() === wanted && c.manual) || meta.captions.find((c) => c.lang.toLowerCase() === wanted);
+    let lines = [];
+    if (hit) { try { lines = await fetchCaption(hit.url); } catch { lines = []; } }
+    if (!lines.length && meta.ytUrl) {
+      // URL caption kedaluwarsa -> ambil metadata baru sekali
+      try {
+        const fresh = await ytInfo(meta.ytUrl);
+        meta = { ...meta, captions: captionOptions(fresh).map((o) => ({ lang: o.lang, manual: o.manual, url: o.url })) };
+        fs.writeFileSync(metaFile, JSON.stringify(meta));
+        hit = meta.captions.find((c) => c.lang.toLowerCase() === wanted && c.manual) || meta.captions.find((c) => c.lang.toLowerCase() === wanted);
+        if (hit) lines = await fetchCaption(hit.url);
+      } catch { /* biarkan kosong */ }
+    }
+    if (!lines.length) { json(res, 404, { error: 'caption bahasa itu tidak ada' }); return true; }
+    json(res, 200, { audio: id, captionLang: hit.lang, lines, source: hit.manual ? 'caption' : 'auto-caption' });
+    return true;
+  }
+
+  // deteksi lirik dari audio yang diunggah user (faster-whisper)
+  if (p === '/lyricstyle/api/transcribe' && req.method === 'POST') {
+    let body;
+    try { body = JSON.parse(await readBody(req, 8 * 1024)); } catch { json(res, 400, { error: 'JSON tidak valid' }); return true; }
+    const file = audioOf(String(body.audio || ''));
+    if (!file) { json(res, 400, { error: 'audio tidak dikenal' }); return true; }
+    try {
+      const t = await transcribe(file, {
+        start: Math.max(0, Number(body.start) || 0),
+        duration: Math.min(300, Math.max(0, Number(body.duration) || 0)),
+        lang: String(body.lang || '').slice(0, 8),
+      });
+      const lines = (t.lines || []).map((l) => ({ t: Math.round((l.t + (Number(body.start) || 0)) * 100) / 100, text: String(l.text) }));
+      json(res, 200, { audio: String(body.audio), language: t.language || null, seconds: t.seconds || null, lines });
+    } catch (e) {
+      json(res, 422, { error: String((e && e.message) || e).slice(0, 200) });
+    }
+    return true;
+  }
+
   if (p === '/lyricstyle/api/render' && req.method === 'POST') {
     let body;
     try { body = JSON.parse(await readBody(req)); } catch { json(res, 400, { error: 'JSON tidak valid' }); return true; }
-    const engine = ['lytune', 'enrai', 'lite'].includes(body.engine) ? body.engine : 'lite';
-    const variant = String(body.variant || '');
-    const lines = Array.isArray(body.lines) ? body.lines.filter((l) => l && typeof l.t === 'number' && typeof l.text === 'string').slice(0, 200) : [];
-    if (!lines.length) { json(res, 400, { error: 'lines kosong' }); return true; }
+    const engine = canonEngine(body.engine ?? body.style_engine);
+    const variant = String(body.variant || body.style || '');
+    const rawLines = Array.isArray(body.lines) ? body.lines.filter((l) => l && typeof l.t === 'number' && typeof l.text === 'string').sort((a, b) => a.t - b.t).slice(0, 400) : [];
+    if (!rawLines.length) { json(res, 400, { error: 'lines kosong' }); return true; }
+    // "start" = detik awal lagu yang dipakai; "duration" = panjang video (10-60 detik di app).
+    const start = Math.max(0, Math.min(3600, Number(body.start) || 0));
+    const asked = Number(body.duration) || 0;
+    const maxDur = MAX_DUR[engine] || 120;
 
     let theme = null, fx = 'none', preset = null;
-    if (engine === 'lytune') {
+    if (engine === 'kode') {
       if (!VARIANTS[variant]) { json(res, 400, { error: 'variant tidak dikenal' }); return true; }
       theme = THEMES[String(body.theme || '')] ? String(body.theme) : Object.keys(THEMES)[0];
       fx = FX.some((f) => f.id === body.fx) ? String(body.fx) : 'none';
-    } else if (engine === 'enrai') {
+    } else if (engine === 'sinema') {
       preset = ENRAI_PRESETS.some((x) => x.id === variant) ? variant : 'cinematic';
     } else {
       const lite = await listLiteStyles();
       if (!lite.some((s) => s.id === variant)) { json(res, 400, { error: 'style tidak dikenal' }); return true; }
     }
 
-    const maxDur = MAX_DUR[engine] || 120;
-    const duration = Math.min(maxDur, Math.max(1, Number(body.duration) || (lines[lines.length - 1].t + 4)));
+    const span = asked > 0 ? asked : (rawLines[rawLines.length - 1].t - start + 4);
+    const duration = Math.min(maxDur, Math.max(2, Math.round(span * 100) / 100));
+    const lines = segmentLines(rawLines, start, duration);
+    if (!lines.length) { json(res, 400, { error: 'tidak ada lirik di segmen itu' }); return true; }
+
     const id = crypto.randomBytes(4).toString('hex').toUpperCase();
     const quality = body.quality === '1080' ? 1080 : 720;
+    const fpsWanted = [30, 60, 120].includes(Number(body.fps)) ? Number(body.fps) : 30;
     const job = {
       id, engine, variant, theme, fx, preset,
-      lines, duration,
-      fps: body.fps === 60 ? 60 : 30,
+      lines, duration, start,
+      fps: fpsWanted,
       w: quality, h: quality === 1080 ? 1920 : 1280,
       title: String(body.title || 'lirik').slice(0, 40),
       artist: String(body.artist || 'ZaveDyaID').slice(0, 40),
       state: 'queued', createdAt: Date.now(),
     };
-    // Enrai 3D tanpa GPU: 1080p terlalu mahal, kunci di 720p.
-    if (engine === 'enrai') { job.w = 720; job.h = 1280; job.fps = Math.min(job.fps, 30); }
+    // Sinema 3D tanpa GPU: 1080p / 120fps terlalu mahal, kunci di 720p30.
+    if (engine === 'sinema') { job.w = 720; job.h = 1280; job.fps = Math.min(job.fps, 30); }
     job.h = job.w === 1080 ? 1920 : 1280;
     const audioPath = audioOf(String(body.audio || ''));
     if (body.audio && !audioPath) { json(res, 400, { error: 'audio tidak dikenal' }); return true; }
     job.audio = audioPath;
     jobs.set(id, job);
-    if (engine === 'lite') startLite(job); else startStudio(job);
+    if (engine === 'cepat') startLite(job); else startStudio(job);
     json(res, 202, { code: id, engine, status: '/lyricstyle/api/status?code=' + id, result: '/lyricstyle/api/result?code=' + id });
     return true;
   }

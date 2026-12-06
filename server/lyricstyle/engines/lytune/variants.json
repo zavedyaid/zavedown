@@ -381,7 +381,7 @@
   },
   "arc-browser-url-zoom": {
     "name": "Browser Command URL Zoom",
-    "description": "Floating browser command bar zooming in and panning across https://lytune.dev/ slugs as lyrics type above a glass stage card.",
+    "description": "Floating browser command bar zooming in and panning across https://zave.studio/ slugs as lyrics type above a glass stage card.",
     "best_for": ["tech reels", "synth pop", "indie", "UI showcase"]
   },
   "handycam-rec-viewfinder": {

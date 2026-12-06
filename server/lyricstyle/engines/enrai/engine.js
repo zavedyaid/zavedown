@@ -1,5 +1,5 @@
 // ============================================================================
-// LYRICSENRAI ENGINE v10 — BY ENRAI (enraidev · https://github.com/enraidev/lyricsenrai)
+// SINEMA ENGINE v10 — BY ENRAI (zavedyaid · https://zave.studio)
 // 120FPS 3D CURVED OLED MONITOR VISUAL STUDIO CODE TYPOGRAPHY ENGINE
 // - After Effects Graph-Editor Camera Curves (whip / snapOut / zolly / float)
 //   with Velocity-Adaptive Steadicam Damping & Dynamic Vertigo Dolly-Zoom FOV
@@ -13,7 +13,7 @@
 import * as CHOREO from './choreography.js';
 const { META, PALETTE, LINES, CAMERA_SHOTS } = CHOREO;
 const BRAND = META.author || 'ENRAI';
-const BRAND_TAB = META.brandTab || (BRAND.toLowerCase().replace(/[^a-z0-9]/g, '') || 'enrai') + '.ts';
+const BRAND_TAB = META.brandTab || (BRAND.toLowerCase().replace(/[^a-z0-9]/g, '') || 'sinema') + '.ts';
 const FILE_TITLE = META.title || 'main.ts';
 const FN_NAME = META.fnName || 'play';
 const FILE_ICON = META.fileIcon || 'TS';
