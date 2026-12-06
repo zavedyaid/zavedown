@@ -657,6 +657,11 @@ async function poll(code) {
       return;
     }
     if (st.state === 'error') throw new Error(st.error || 'Render gagal di server');
+    if (st.state === 'queued') {
+      setStatus('Dalam antrean…', .55);
+      await new Promise((r) => setTimeout(r, 1000));
+      continue;
+    }
     if (typeof st.progress === 'number') {
       const done = Math.round(st.progress * 100);
       setStatus('Dirender di server… ' + done + '%', .55 + st.progress * 0.45);
