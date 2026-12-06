@@ -415,59 +415,12 @@ class _LyricStudioScreenState extends State<LyricStudioScreen> {
           Text('3. STYLE (${_styles.length})',
               style: TextStyle(fontSize: 11, letterSpacing: 1.4, color: sub)),
           const SizedBox(height: 10),
-          GridView.builder(
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: 3,
-              childAspectRatio: 9 / 13,
-              mainAxisSpacing: 8,
-              crossAxisSpacing: 8,
-            ),
-            itemCount: _styles.length,
-            itemBuilder: (context, i) {
-              final s = _styles[i];
-              final selected = s.id == _styleId;
-              return GestureDetector(
-                onTap: _busy ? null : () => setState(() => _styleId = s.id),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Expanded(
-                      child: Container(
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(8),
-                          border: Border.all(
-                            color: selected ? ZavColors.accent : Colors.transparent,
-                            width: 2.5,
-                          ),
-                        ),
-                        clipBehavior: Clip.antiAlias,
-                        child: Image.network(
-                          _api.previewUrl(s.id),
-                          fit: BoxFit.cover,
-                          errorBuilder: (_, __, ___) => ColoredBox(
-                            color: Theme.of(context).colorScheme.surfaceContainerHighest,
-                            child: Icon(Icons.broken_image_outlined, size: 18, color: sub),
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      '${s.paletteLabel} · ${s.layoutLabel}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 10,
-                        color: selected ? ZavColors.accent : sub,
-                        fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                      ),
-                    ),
-                  ],
-                ),
-              );
-            },
+          LyricStyleGrid(
+            styles: _styles,
+            selected: _styleId,
+            previewUrl: _api.previewUrl,
+            enabled: !_busy,
+            onPick: (id) => setState(() => _styleId = id),
           ),
         ],
       ),
@@ -577,6 +530,87 @@ class _LyricStudioScreenState extends State<LyricStudioScreen> {
           Text(_videoPath!, style: TextStyle(fontSize: 11, color: sub), maxLines: 2),
         ],
       ),
+    );
+  }
+}
+
+/// Grid pemilih style: thumbnail 9:16 + label palet/layout.
+///
+/// Dipisah dari layar supaya bisa diuji tanpa jaringan (thumbnail gagal load
+/// tetap harus tampil sebagai kotak, bukan melempar error layout).
+class LyricStyleGrid extends StatelessWidget {
+  const LyricStyleGrid({
+    super.key,
+    required this.styles,
+    required this.selected,
+    required this.previewUrl,
+    required this.onPick,
+    this.enabled = true,
+  });
+
+  final List<LyricStyle> styles;
+  final String? selected;
+  final String Function(String id) previewUrl;
+  final ValueChanged<String> onPick;
+  final bool enabled;
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final sub = dark ? const Color(0xFFB4B4B8) : ZavColors.mutedFg;
+    return GridView.builder(
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: 3,
+        childAspectRatio: 9 / 13,
+        mainAxisSpacing: 8,
+        crossAxisSpacing: 8,
+      ),
+      itemCount: styles.length,
+      itemBuilder: (context, index) {
+        final style = styles[index];
+        final isSelected = style.id == selected;
+        return GestureDetector(
+          onTap: enabled ? () => onPick(style.id) : null,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(
+                child: Container(
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(
+                      color: isSelected ? ZavColors.accent : Colors.transparent,
+                      width: 2.5,
+                    ),
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: Image.network(
+                    previewUrl(style.id),
+                    fit: BoxFit.cover,
+                    errorBuilder: (context, error, stack) => ColoredBox(
+                      color: Theme.of(context).colorScheme.surfaceContainerHighest,
+                      child: Icon(Icons.broken_image_outlined, size: 18, color: sub),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                '${style.paletteLabel} · ${style.layoutLabel}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 10,
+                  color: isSelected ? ZavColors.accent : sub,
+                  fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
+                ),
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 }
