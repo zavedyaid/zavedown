@@ -61,5 +61,8 @@ void main() {
     );
     expect(native.label, 'en · otomatis');
     expect(translated.label, 'en · terjemahan');
+    // Caption berbahasa beda dari bahasa asli juga ditandai terjemahan.
+    const foreign = LyricCaption(lang: 'en', base: 'en', original: false);
+    expect(foreign.label, 'en · terjemahan');
   });
 }

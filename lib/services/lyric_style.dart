@@ -103,6 +103,7 @@ class LyricCaption {
     this.manual = false,
     this.base = '',
     this.translated = false,
+    this.original,
   });
 
   /// Kode asli dari YouTube, mis. `en` atau `en-nP7-2PuUl7o`.
@@ -115,9 +116,13 @@ class LyricCaption {
   /// `true` = hasil terjemahan mesin dari bahasa lain, bukan lirik asli lagu.
   final bool translated;
 
+  /// `false` = bahasa caption beda dari bahasa asli lagu (terjemahan),
+  /// `null` = server lama tidak mengirim informasi ini.
+  final bool? original;
+
   String get label {
     final code = base.isEmpty ? lang : base;
-    if (translated) return '$code · terjemahan';
+    if (translated || original == false) return '$code · terjemahan';
     return manual ? '$code · resmi' : '$code · otomatis';
   }
 
@@ -126,6 +131,7 @@ class LyricCaption {
     manual: j['manual'] == true,
     base: j['base']?.toString() ?? '',
     translated: j['translated'] == true,
+    original: j['original'] is bool ? j['original'] as bool : null,
   );
 }
 

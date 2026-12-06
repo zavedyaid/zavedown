@@ -618,7 +618,8 @@ function fillCaptions(list, current) {
     const o = document.createElement('option');
     o.value = c.lang;
     const label = c.base || c.lang;
-    o.textContent = label + (c.translated ? ' · terjemahan' : c.manual ? ' · resmi' : ' · otomatis');
+    const translated = c.translated || c.original === false;
+    o.textContent = label + (translated ? ' · terjemahan' : c.manual ? ' · resmi' : ' · otomatis');
     if (c.lang === current) o.selected = true;
     sel.appendChild(o);
   });

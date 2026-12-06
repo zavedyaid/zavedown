@@ -534,7 +534,7 @@ class _LyricStudioScreenState extends State<LyricStudioScreen> {
       setState(() {
         _track = track.copyWith(
           captionLang: base,
-          translated: cap.translated,
+          translated: cap.translated || cap.original == false,
           lines: lines,
         );
         _lyrics.text = formatLrc(lines);
