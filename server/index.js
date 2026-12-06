@@ -384,9 +384,14 @@ async function handle(req, res) {
     // Accepts both `/apk/arm64-v8a` (what the manifest advertises) and
     // `/apk/zavedown-arm64-v8a.apk` (what someone may paste by hand).
     let abi = apk[1].replace(/^zavedown-/, '').replace(/\.apk$/, '');
-    // latest.json memasang apkUrl = /apk/zavedown.apk (tanpa ABI) — layani
-    // dengan ABI bawaan, jangan 404.
-    if (abi === 'zavedown' || abi === 'apk' || abi === '') abi = DEFAULT_ABI;
+    // Alias lama /apk/zavedown.apk (manifest app <= 1.8) tidak dilayani
+    // langsung: Cloudflare menyimpannya sampai sehari, jadi setelah rilis URL
+    // itu masih menyajikan APK versi lama dan pemeriksaan SHA di app menolak
+    // unduhannya. Arahkan ke URL ber-ABI yang selalu diambil dari origin.
+    if (abi === 'zavedown' || abi === 'apk' || abi === '') {
+      res.writeHead(302, { Location: `/apk/${DEFAULT_ABI}`, 'Cache-Control': 'no-store' }).end();
+      return;
+    }
     if (!ABIS.includes(abi)) {
       res.writeHead(404, { 'Content-Type': 'text/plain' }).end('abi tidak dikenal');
       return;
