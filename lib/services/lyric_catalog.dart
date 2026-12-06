@@ -261,11 +261,16 @@ class LyricCatalog {
   const LyricCatalog({
     required this.engines,
     this.options = LyricOptions.fallback,
+    this.previews = '',
     this.raw = '',
   });
 
   final List<LyricEngine> engines;
   final LyricOptions options;
+
+  /// Versi thumbnail dari server (mtime folder preview). Dipakai sebagai
+  /// `?v=` supaya gambar baru tidak tertahan cache lama.
+  final String previews;
 
   /// JSON asli, disimpan sebagai cache lokal supaya buka studio langsung
   /// terisi walau jaringan lambat.
@@ -285,8 +290,11 @@ class LyricCatalogApi {
   /// Boleh diisi client tiruan di test; default memakai [httpClient] global.
   final http.Client? client;
 
-  String previewUrl(String engine, String variantId) =>
-      '$base/previews/${Uri.encodeComponent(engine)}/${Uri.encodeComponent(variantId)}.jpg';
+  String previewUrl(String engine, String variantId, {String? v}) {
+    final path =
+        '$base/previews/${Uri.encodeComponent(engine)}/${Uri.encodeComponent(variantId)}.jpg';
+    return (v == null || v.isEmpty) ? path : '$path?v=$v';
+  }
 
   /// Muat katalog + `options`. Pakai [LyricCatalog.parse] untuk cache lokal.
   Future<LyricCatalog> load() async {
@@ -346,6 +354,7 @@ class LyricCatalogApi {
     return LyricCatalog(
       engines: engines,
       options: LyricOptions.fromJson(decoded['options']),
+      previews: decoded['previews']?.toString() ?? '',
       raw: body,
     );
   }

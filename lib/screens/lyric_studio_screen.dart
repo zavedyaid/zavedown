@@ -139,6 +139,9 @@ class _LyricStudioScreenState extends State<LyricStudioScreen> {
   /// (SharedPreferences lebih lambat dari jaringan) tidak boleh menimpanya.
   bool _netDone = false;
 
+  /// Versi thumbnail dari katalog (`?v=`), supaya gambar baru tidak kena cache.
+  String _previews = '';
+
   Future<void> _loadCatalog() async {
     setState(() {
       _loadingCatalog = true;
@@ -199,6 +202,7 @@ class _LyricStudioScreenState extends State<LyricStudioScreen> {
     setState(() {
       _engines = list;
       _options = options;
+      _previews = cat.previews;
       _engineId = engine.id;
       if (_variantId == null ||
           !engine.variants.any((v) => v.id == _variantId)) {
@@ -1310,7 +1314,8 @@ class _LyricStudioScreenState extends State<LyricStudioScreen> {
             LyricVariantGrid(
               variants: engine.variants,
               selected: _variantId,
-              previewUrl: (id) => _catalogApi.previewUrl(engine.id, id),
+              previewUrl: (id) =>
+                  _catalogApi.previewUrl(engine.id, id, v: _previews),
               enabled: !_busy,
               onPick: _pickVariant,
             ),
@@ -1343,7 +1348,8 @@ class _LyricStudioScreenState extends State<LyricStudioScreen> {
             LyricStyleGrid(
               styles: [for (final v in engine.variants) _legacyStyle(v)],
               selected: _variantId,
-              previewUrl: (id) => _catalogApi.previewUrl(engine.id, id),
+              previewUrl: (id) =>
+                  _catalogApi.previewUrl(engine.id, id, v: _previews),
               enabled: !_busy,
               onPick: _pickVariant,
             )
@@ -1351,7 +1357,8 @@ class _LyricStudioScreenState extends State<LyricStudioScreen> {
             LyricVariantGrid(
               variants: engine.variants,
               selected: _variantId,
-              previewUrl: (id) => _catalogApi.previewUrl(engine.id, id),
+              previewUrl: (id) =>
+                  _catalogApi.previewUrl(engine.id, id, v: _previews),
               enabled: !_busy,
               onPick: _pickVariant,
             ),

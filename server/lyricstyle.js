@@ -325,6 +325,14 @@ function readOptions() {
 }
 
 
+function previewsVersion() {
+  try {
+    return String(Math.round(fs.statSync(PREVIEWS).mtimeMs));
+  } catch {
+    return '';
+  }
+}
+
 // ── segmen lagu: geser + potong lirik ke jendela [start, start+duration) ────
 function segmentLines(lines, start, duration) {
   const out = [];
@@ -513,7 +521,7 @@ async function handle(req, res, url) {
   }
 
   if (p === '/lyricstyle/api/catalog' && req.method === 'GET') {
-    json(res, 200, { engines: await catalog(), options: readOptions() });
+    json(res, 200, { engines: await catalog(), options: readOptions(), previews: previewsVersion() });
     return true;
   }
 
@@ -537,7 +545,7 @@ async function handle(req, res, url) {
     try { file = await buildPreview(engine, variant, theme); } catch { file = null; }
     if (!file || !fs.existsSync(file)) { json(res, 404, { error: 'preview gagal' }); return true; }
     const size = fs.statSync(file).size;
-    res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Content-Length': size, 'Cache-Control': 'public, max-age=86400', 'Access-Control-Allow-Origin': '*' });
+    res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Content-Length': size, 'Cache-Control': 'public, max-age=600', 'Access-Control-Allow-Origin': '*' });
     if (req.method === 'HEAD') return res.end(), true;
     fs.createReadStream(file).pipe(res);
     return true;

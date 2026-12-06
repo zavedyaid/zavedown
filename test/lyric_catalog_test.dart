@@ -168,6 +168,51 @@ void main() {
         api.previewUrl('lite', 'oled-center-none'),
         '$_base/previews/lite/oled-center-none.jpg',
       );
+      expect(
+        api.previewUrl('lite', 'oled-center-none', v: '1733456789000'),
+        '$_base/previews/lite/oled-center-none.jpg?v=1733456789000',
+      );
+    });
+
+    test(
+      'options dari server dipakai (kualitas, fps, segmen, outro)',
+      () async {
+        final body = jsonEncode({
+          'engines': jsonDecode(_catalogJson)['engines'],
+          'previews': '1733456789000',
+          'options': {
+            'quality': [
+              {'value': '480', 'label': '480p'},
+              {'value': '1440', 'label': '1440p'},
+            ],
+            'fps': [24, 60],
+            'clip': {'min': 5, 'max': 45, 'default': 20, 'cinemaMax': 8},
+            'outro': 'ZaveDown 2026',
+          },
+        });
+        final cat = await _catalogApi(body).load();
+
+        expect(cat.engines, hasLength(3));
+        expect(cat.previews, '1733456789000');
+        expect(cat.options.quality.map((q) => q.value), ['480', '1440']);
+        expect(cat.options.quality.last.label, '1440p');
+        expect(cat.options.fps, [24, 60]);
+        expect(cat.options.clipMin, 5);
+        expect(cat.options.clipMax, 45);
+        expect(cat.options.safeDefault, 20);
+        expect(cat.options.cinemaMax, 8);
+        expect(cat.options.outro, 'ZaveDown 2026');
+      },
+    );
+
+    test('katalog tanpa options memakai nilai bawaan', () async {
+      final cat = await _catalogApi(_catalogJson).load();
+      expect(cat.options.quality.map((q) => q.value), ['360', '720', '1080']);
+      expect(cat.options.fps, [30, 60, 120]);
+      expect(cat.options.clipMin, 10);
+      expect(cat.options.clipMax, 60);
+      expect(cat.options.outro, '© ZaveDown');
+      expect(cat.previews, '');
     });
 
     test('JSON rusak menjadi HttpError', () async {
