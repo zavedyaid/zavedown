@@ -28,7 +28,6 @@ const path = require('node:path');
 const { Readable } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
 const statushd = require('./statushd');
-const lirikvid = require('./lirikvid');
 const pinterest = require('./pinterest');
 const instagram = require('./instagram');
 
@@ -316,10 +315,6 @@ async function handle(req, res) {
   // Status HD (upload → render → kode buat bot) punya route + method sendiri
   // (POST body besar), jadi dicek sebelum filter GET/HEAD di bawah.
   if (await statushd.handle(req, res, url)) return;
-
-  // Studio Lirik (upload audio → potong bagian → render MP4). Body upload
-  // audio + polling panjang, jadi sama seperti statushd dicek lebih dulu.
-  if (await lirikvid.handle(req, res, url)) return;
 
   if (method !== 'GET' && method !== 'HEAD') {
     res.writeHead(405, { Allow: 'GET, HEAD' }).end();

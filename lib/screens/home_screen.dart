@@ -33,7 +33,6 @@ import 'gallery_cleaner_screen.dart';
 import 'gallery_screen.dart';
 import 'gif_screen.dart';
 import 'hd_screen.dart';
-import 'lirik_vid_screen.dart';
 import 'poster_screen.dart';
 import 'queue_screen.dart';
 import 'result_screen.dart';
@@ -376,12 +375,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   void _openSlideStudio() => Navigator.of(context)
       .push(zavRoute(SlideStudioScreen(history: widget.history)));
 
-  /// Studio lirik: audio + lirik (transcript YouTube) diambil langsung di HP,
-  /// lalu render MP4-nya di server mirror. Dibuka di dalam app — bukan browser.
-  void _openLirikVid() {
-    Navigator.of(context).push(zavRoute(const LirikVidScreen()));
-  }
-
   void _openCleaner() => Navigator.of(context)
       .push(zavRoute(GalleryCleanerScreen(history: widget.history)));
 
@@ -639,17 +632,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         _libraryStats(dark),
                         const SizedBox(height: 18),
                         _statusHdCard(dark),
-                        const SizedBox(height: 10),
-                        _toolCard(
-                          dark,
-                          badge: 'LV',
-                          title: 'STUDIO LIRIK',
-                          subtitle:
-                              'Cari lagu → lirik otomatis dari transcript '
-                              'YouTube → pilih potongan → render MP4 9:16.',
-                          onTap: _openLirikVid,
-                          color: const Color(0xFF7A5AF8),
-                        ),
                         const SizedBox(height: 10),
                         _toolCard(
                           dark,

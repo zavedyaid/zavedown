@@ -16,15 +16,7 @@ belakang nginx. Isinya:
 | `GET /statushd/api/status` | progress + hasil render |
 | `GET /statushd/api/source` / `result` | stream video asli / hasil (Range) |
 | `GET /pinterest/search?q=&kind=` | hasil pencarian Pinterest (`photo`/`video`) sebagai JSON kecil |
-| `GET /lirikvid` | studio lirik (web) |
-| `GET /lirikvid/docs` | dokumentasi API publik studio lirik |
-| `GET /lirikvid/api` / `openapi.json` | index + skema OpenAPI 3 |
-| `POST /lirikvid/api/find` | cari lagu YouTube → unduh audio + lirik sinkron → sesi |
-| `POST /lirikvid/api/upload` | audio sendiri (≤32 MB) → sesi |
-| `POST /lirikvid/api/render` | `{code,start,duration,quality,fps,style,dots,watermark,lyrics}` |
-| `GET /lirikvid/api/status` / `session` / `audio` / `result` | progres, info sesi, stream audio, MP4 (Range) |
 
-API studio lirik **publik**: tanpa key, CORS `*`, rate limit 30 request berat per
 IP per menit. Render paralel 4 worker (360p ±1× realtime, 720p ±3× realtime) dan
 antrean global satu render sekaligus supaya 4 core tidak rebutan.
 
