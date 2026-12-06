@@ -169,7 +169,7 @@
     <div class="row">
       <div>
         <label>KUALITAS</label>
-        <select id="quality"><option value="720">720p</option><option value="1080">1080p</option></select>
+        <select id="quality"><option value="360">360p · paling cepat</option><option value="720" selected>720p</option><option value="1080">1080p</option></select>
       </div>
       <div>
         <label>FPS</label>
@@ -451,6 +451,7 @@ async function ensureAudio(onProgress) {
   audioId = up.audio;
   audioDur = up.duration;
   setStatus('Audio siap (' + fmt(audioDur) + ')', .3);
+  attachPlayer(audioId);
   return audioId;
 }
 
@@ -473,6 +474,10 @@ $('audio').onchange = () => {
 $('ytGo').onclick = async () => {
   const url = $('ytUrl').value.trim();
   if (!url) { $('ytInfo').textContent = 'Tempel link YouTube dulu.'; return; }
+  await fetchYt(url);
+};
+
+async function fetchYt(url) {
   $('ytGo').disabled = true;
   $('ytInfo').textContent = 'Mengambil audio + lirik… (bisa 20-40 detik)';
   try {
@@ -490,13 +495,59 @@ $('ytGo').onclick = async () => {
       (j.source === 'whisper' ? 'deteksi audio' : (j.captionLang || '?') + (j.source === 'auto-caption' ? ' (otomatis)' : ''));
     fillCaptions(j.captions || [], j.captionLang);
     if (Number($('start').value) === 0 && j.duration > 60) $('start').value = String(Math.round(Math.min(j.duration * 0.15, 60)));
+    $('end').value = String(Math.round(Math.min(j.duration || 60, (Number($('start').value) || 0) + 30)));
+    if (!$('outro').value) $('outro').value = '© ZaveDown';
+    attachPlayer(j.audio);
+    player.onloadedmetadata = () => { audioDur = player.duration || audioDur; syncSegment(); };
     refreshSegmentInfo();
   } catch (e) {
     $('ytInfo').textContent = 'Gagal: ' + (e.message || e);
   } finally {
     $('ytGo').disabled = false;
   }
-};
+}
+
+// ── cari lagu pakai kata kunci ────────────────────────────────────────────
+async function runSearch() {
+  const q = $('q').value.trim();
+  if (q.length < 2) { $('ytInfo').textContent = 'Ketik minimal 2 huruf.'; return; }
+  $('qGo').disabled = true;
+  $('qList').innerHTML = '<div class="sub">Mencari "' + q + '"…</div>';
+  try {
+    const res = await fetch(API + '/api/search?limit=8&q=' + encodeURIComponent(q));
+    const j = await res.json();
+    if (!res.ok) throw new Error(j.error || ('Server balas ' + res.status));
+    if (!(j.results || []).length) { $('qList').innerHTML = '<div class="sub">Tidak ada hasil.</div>'; return; }
+    $('qList').innerHTML = '';
+    j.results.forEach((r) => {
+      const el = document.createElement('div');
+      el.className = 'res';
+      const img = document.createElement('img');
+      img.src = r.thumb; img.alt = ''; img.loading = 'lazy';
+      const box = document.createElement('div');
+      const b = document.createElement('b'); b.textContent = r.title;
+      const sp = document.createElement('span');
+      sp.textContent = (r.channel || '') + (r.duration ? ' · ' + fmt(r.duration) : '');
+      box.appendChild(b); box.appendChild(sp);
+      el.appendChild(img); el.appendChild(box);
+      el.onclick = () => {
+        [...$('qList').children].forEach((n) => n.classList.remove('sel'));
+        el.classList.add('sel');
+        $('ytUrl').value = r.url;
+        fetchYt(r.url);
+      };
+      $('qList').appendChild(el);
+    });
+    $('ytInfo').textContent = (j.results.length) + ' hasil untuk "' + q + '" — klik salah satu.';
+  } catch (e) {
+    $('qList').innerHTML = '';
+    $('ytInfo').textContent = 'Gagal cari: ' + (e.message || e);
+  } finally {
+    $('qGo').disabled = false;
+  }
+}
+$('qGo').onclick = runSearch;
+$('q').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); runSearch(); } };
 
 $('detect').onclick = async () => {
   $('detect').disabled = true;
@@ -557,9 +608,6 @@ $('capLang').onchange = async () => {
 };
 
 // ── segmen + fps ─────────────────────────────────────────────────────────
-$('start').oninput = refreshSegmentInfo;
-$('dur').oninput = () => { $('durRange').value = $('dur').value; refreshSegmentInfo(); };
-$('durRange').oninput = () => { $('dur').value = $('durRange').value; refreshSegmentInfo(); };
 $('lyrics').oninput = syncLinesFromTextarea;
 
 $('go').onclick = async () => {
@@ -570,8 +618,8 @@ $('go').onclick = async () => {
     const id = await ensureAudio((p) => setStatus('Upload audio ' + Math.round(p * 100) + '%', p * .5));
     lines = parseLyrics($('lyrics').value, audioDur || 0);
     if (!lines.length) throw new Error('Lirik masih kosong.');
-    const start = Math.max(0, Number($('start').value) || 0);
-    let dur = Math.max(10, Math.min(60, Number($('dur').value) || 30));
+    let { start, end } = segFromInputs();
+    let dur = Math.max(2, end - start);
     if (engine.kind === 'cinema') dur = Math.min(dur, 10);
     setStatus('Minta render…', .55);
     const res = await fetch(API + '/api/render', {
@@ -579,8 +627,9 @@ $('go').onclick = async () => {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         engine: engine.id, variant, theme, fx, audio: id, quality: $('quality').value,
-        fps: Number($('fps').value), start, duration: dur, title: $('title').value || 'lirik',
-        artist: 'ZaveDyaID', lines,
+        fps: Number($('fps').value), start, end: start + dur, title: $('title').value || 'lirik',
+        intro: $('intro').value.trim(), outro: $('outro').value.trim(),
+        artist: 'ZaveDown', lines,
       }),
     });
     const job = await res.json();

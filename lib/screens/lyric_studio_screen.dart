@@ -484,9 +484,13 @@ class _LyricStudioScreenState extends State<LyricStudioScreen> {
 
   String get _stageLabel => switch (_stage) {
     _Stage.uploading => 'Upload audio ${(_progress * 2 * 100).round()}%',
-    _Stage.rendering => switch (_job?.progress) {
-      null => _job == null ? 'Kirim ke server…' : 'Dirender di server…',
-      final p => 'Dirender di server… ${(p * 100).round()}%',
+    _Stage.rendering => switch (_job) {
+      null => 'Kirim ke server…',
+      final j when j.state == 'queued' => 'Dalam antrean…',
+      final j => switch (j.progress) {
+        null => 'Dirender di server…',
+        final p => 'Dirender di server… ${(p * 100).round()}%',
+      },
     },
     _Stage.fetching => 'Ambil video ${(_progress * 100).round()}%',
     _Stage.done => 'Bikin lagi',

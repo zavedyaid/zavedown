@@ -345,6 +345,25 @@ im.save(sys.argv[3],quality=85)`, DIR, variant, file], { env: PY_ENV });
 }
 
 // ── render ─────────────────────────────────────────────────────────────────
+// ── antrean: satu render sekaligus (4 vCPU; 2 Chrome bersamaan bikin thrash) ──
+const QUEUE = [];
+let activeRenders = 0;
+const MAX_ACTIVE = Math.max(1, Number(process.env.LYRIC_CONCURRENCY) || 1);
+
+function enqueue(job) {
+  QUEUE.push(job);
+  pumpQueue();
+}
+
+function pumpQueue() {
+  while (activeRenders < MAX_ACTIVE && QUEUE.length) {
+    const job = QUEUE.shift();
+    if (!jobs.has(job.id)) continue;
+    activeRenders++;
+    if (engineIsLite(job.engine)) startLite(job); else startStudio(job);
+  }
+}
+
 function startLite(job) {
   const dir = path.join(SPOOL, job.id);
   fs.mkdirSync(dir, { recursive: true });
@@ -359,7 +378,14 @@ sys.exit(rc)`;
   job.state = 'rendering'; job.startedAt = Date.now();
   const p = spawn(PY, args, { env: { ...PY_ENV, FFMPEG } });
   let err = '';
-  p.stderr.on('data', (d) => (err += d));
+  p.stderr.on('data', (d) => {
+    err += d;
+    const m = /progress (\d+)\/(\d+)/g;
+    let hit, last = null;
+    while ((hit = m.exec(String(d)))) last = hit;
+    if (last) { job.framesDone = Number(last[1]); job.framesTotal = Number(last[2]); }
+    if (err.length > 8000) err = err.slice(-4000);
+  });
   p.on('close', (code) => finishJob(job, code, outPath, err));
 }
 
@@ -399,6 +425,8 @@ function startStudio(job) {
 function jobProgress(job) {
   if (job.state === 'done') return 1;
   if (job.state !== 'rendering') return 0;
+  // engine `cepat`: render_video.py menulis "progress i/n" ke stderr tiap ~5%.
+  if (job.framesTotal) return Math.min(0.99, Math.round((job.framesDone / job.framesTotal) * 100) / 100);
   if (engineIsLite(job.engine)) return null;
   try {
     const total = Math.max(1, Math.round(job.duration * job.fps));
@@ -410,9 +438,12 @@ function jobProgress(job) {
 }
 
 function finishJob(job, code, outPath, err) {
+  if (job.finishedAt) return; // jangan hitung slot dua kali
   job.finishedAt = Date.now();
   if (code === 0 && fs.existsSync(outPath)) { job.state = 'done'; job.file = outPath; }
   else { job.state = 'error'; job.error = (err || '').slice(-400) || ('exit ' + code); }
+  activeRenders = Math.max(0, activeRenders - 1);
+  pumpQueue();
 }
 
 async function handle(req, res, url) {
@@ -685,25 +716,26 @@ async function handle(req, res, url) {
     if (!lines.length) { json(res, 400, { error: 'tidak ada lirik di segmen itu' }); return true; }
 
     const id = crypto.randomBytes(4).toString('hex').toUpperCase();
-    const quality = body.quality === '1080' ? 1080 : 720;
+    const q = String(body.quality || '720');
+    const quality = q === '1080' ? 1080 : q === '360' ? 360 : 720;
     const fpsWanted = [30, 60, 120].includes(Number(body.fps)) ? Number(body.fps) : 30;
     const job = {
       id, engine, variant, theme, fx, preset,
       lines, duration, start,
       fps: fpsWanted,
-      w: quality, h: quality === 1080 ? 1920 : 1280,
+      w: quality, h: Math.round(quality * 16 / 9),
       title: String(body.title || 'lirik').slice(0, 40),
-      artist: String(body.artist || 'ZaveDyaID').slice(0, 40),
+      artist: String(body.artist || 'ZaveDown').slice(0, 40),
       state: 'queued', createdAt: Date.now(),
     };
     // Sinema 3D tanpa GPU: 1080p / 120fps terlalu mahal, kunci di 720p30.
     if (engine === 'sinema') { job.w = 720; job.h = 1280; job.fps = Math.min(job.fps, 30); }
-    job.h = job.w === 1080 ? 1920 : 1280;
+    job.h = Math.round(job.w * 16 / 9);
     const audioPath = audioOf(String(body.audio || ''));
     if (body.audio && !audioPath) { json(res, 400, { error: 'audio tidak dikenal' }); return true; }
     job.audio = audioPath;
     jobs.set(id, job);
-    if (engine === 'cepat') startLite(job); else startStudio(job);
+    enqueue(job);
     json(res, 202, { code: id, engine, status: '/lyricstyle/api/status?code=' + id, result: '/lyricstyle/api/result?code=' + id });
     return true;
   }

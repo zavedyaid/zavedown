@@ -49,6 +49,10 @@ Jauh di bawah target 15-30 menit. Batas keras durasi 120 detik.
 - `GET  /lyricstyle/api/result?code=` -> MP4 (Content-Disposition attachment)
 - `GET  /lyricstyle/previews/<engine>/<variant>.jpg?theme=` -> thumbnail still tiap variant/style
 
+Render diantrekan: satu render jalan sekaligus (4 vCPU; dua Chrome headless
+bersamaan saling menghambat). Job yang menunggu berstatus `queued` dan mulai
+sendiri setelah slot bebas. Ubah batasnya dengan env `LYRIC_CONCURRENCY`.
+
 Render jalan di background; app polling status. Hasil disimpan 2 jam di
 `server/.spool/lyricstyle/<KODE>/out.mp4` lalu dibersihkan otomatis.
 

@@ -26,6 +26,7 @@ def render(lines, style_id, out_path, duration, fps=30, W=720, H=1280, audio=Non
     p = subprocess.Popen(cmd, stdin=subprocess.PIPE)
     n = int(duration * fps)
     cache = {}
+    step = max(1, n // 20)   # ~20 laporan progres untuk server
     for i in range(n):
         t = i / fps
         ln = line_at(lines, t)
@@ -34,5 +35,8 @@ def render(lines, style_id, out_path, duration, fps=30, W=720, H=1280, audio=Non
             cache.clear()
             cache[key] = render_frame(style, ln["text"] if ln else " ", title=title, W=W, H=H, line_no=(lines.index(ln) + 1) if ln else 1).tobytes()
         p.stdin.write(cache[key])
+        if i % step == 0:
+            sys.stderr.write(f"progress {i}/{n}\n")
+            sys.stderr.flush()
     p.stdin.close(); p.wait()
     return p.returncode
