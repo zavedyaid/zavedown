@@ -1,0 +1,438 @@
+// Renderer studio lirik berbasis browser (tanpa dependensi npm).
+//
+// Memakai engine asli dari repo sumber:
+//   - lytune      : 90 variant x 30 tema x 8 FX (HTML/CSS/JS)
+//   - lyricsenrai : 3D VS Code kinetic typography (WebGL2)
+//
+// Cara kerja: satu halaman studio disajikan dari server statis kecil, lalu
+// beberapa Chrome headless (CDP) men-seek timeline dan menangkap frame JPEG.
+// Frame digabung ffmpeg + audio asli. Target: 60 detik 720p ≈ 1-2 menit,
+// bukan 15-30 menit seperti render per-frame satu proses.
+//
+// Pemakaian:
+//   node studio.mjs job.json
+// job.json: { engine, variant, theme, fx, preset, lines:[{t,text}], duration,
+//             fps, width, height, audio, out, title, artist, previewAt? }
+
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const ENGINES = path.join(HERE, 'engines');
+const CHROME = process.env.CHROME_BIN || '/root/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome';
+const FFMPEG = process.env.FFMPEG || '/root/.hermes/tools/ffmpeg-9.0.1-linux-x64/bin/ffmpeg';
+
+const clamp01 = (x) => Math.max(0, Math.min(1, x));
+const pad5 = (n) => String(n).padStart(5, '0');
+
+// ── util ────────────────────────────────────────────────────────────────────
+function esc(s) {
+  return String(s).replace(/\\/g, '\\\\').replace(/`/g, '\\`').replace(/\$/g, '\\$').replace(/\r?\n/g, ' ');
+}
+function toCamel(slug) {
+  const parts = String(slug).toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().split(/\s+/);
+  return (parts[0] || 'track') + parts.slice(1).map((p) => p[0].toUpperCase() + p.slice(1)).join('');
+}
+const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
+
+async function copyDir(src, dst) {
+  fs.mkdirSync(dst, { recursive: true });
+  for (const e of fs.readdirSync(src, { withFileTypes: true })) {
+    const s = path.join(src, e.name);
+    const d = path.join(dst, e.name);
+    if (e.isDirectory()) await copyDir(s, d);
+    else fs.copyFileSync(s, d);
+  }
+}
+
+// ── manifest lytune ─────────────────────────────────────────────────────────
+function buildLytuneManifest(job) {
+  const themesPath = path.join(ENGINES, 'lytune', 'themes.json');
+  const allThemes = JSON.parse(fs.readFileSync(themesPath, 'utf8'));
+  const base = allThemes[job.theme] || allThemes[Object.keys(allThemes)[0]] || {};
+  const art = { ...base, variant: job.variant };
+  if (!art.palette) {
+    art.palette = { bg: '#070b10', surface: '#0b1118', text: '#e2e8f0', accent: '#38bdf8', secondary_accent: '#f472b6', muted: '#5c6f84' };
+  }
+  if (!art.typography) art.typography = { font_family: 'mono', size_scale: 1 };
+  if (!art.motion) art.motion = { code_language: 'ts' };
+  if (job.fx && job.fx !== 'none') art.fx = job.fx;
+  art.theme = job.theme || art.theme || 'vscode-neon-tokyo';
+
+  const total = job.duration || 60;
+  const lines = (job.lines || []).map((l, i, arr) => ({
+    start: Number(l.t) || 0,
+    end: i + 1 < arr.length ? Number(arr[i + 1].t) : total,
+    text: String(l.text || ''),
+  }));
+  const fps = 30;
+  const env = [];
+  const beats = [];
+  const bpm = 120;
+  for (let t = 0; t <= total + 1; t += 0.1) {
+    const phase = (t * bpm / 60) % 1;
+    env.push({ t: Math.round(t * 100) / 100, e: Math.round((0.34 + 0.42 * Math.exp(-phase * 6.5)) * 1000) / 1000 });
+  }
+  for (let b = 0; b < (total * bpm) / 60; b++) beats.push(Math.round(b * (60 / bpm) * 1000) / 1000);
+
+  return {
+    track: {
+      title: job.title || 'lirik',
+      artist: job.artist || 'ZaveDyaID',
+      audio_file: 'song.mp3',
+      clip_start: 0,
+      clip_end: total,
+    },
+    lyrics: lines,
+    audio_analysis: { bpm, energy_envelope: env, beats },
+    art_direction: art,
+    fps,
+  };
+}
+
+// ── choreography lyricsenrai ────────────────────────────────────────────────
+const ENRAI_PRESETS = {
+  cinematic: { darkFx: 0, darkDesat: 0, camBold: 1.0, blurAmount: 1.4, monitorFx: 1.0, accentCol: '#f472b6' },
+  dark: { darkFx: 1, darkDesat: 0, camBold: 1.15, blurAmount: 1.5, monitorFx: 0.8, accentCol: '#8b5cf6' },
+  bold: { darkFx: 0.35, darkDesat: 0, camBold: 1.6, blurAmount: 1.25, monitorFx: 1.0, accentCol: '#f59e0b' },
+};
+
+const PALETTE_ONE_DARK = {
+  kw: '#c678dd', fn: '#61afef', obj: '#e06c75', strGold: '#e5c07b', strGreen: '#98c379',
+  teal: '#56b6c2', orange: '#d19a66', danger: '#ff5370', white: '#e6edf3', punct: '#8b949e',
+  brGold: '#e5c07b', brViolet: '#c678dd', brCyan: '#56b6c2', comment: '#5c6370',
+  backing: '#f472b6', gutter: '#2f3644', gutterAct: '#7d8590',
+};
+
+function buildEnraiChoreography(job) {
+  const preset = ENRAI_PRESETS[job.preset] || ENRAI_PRESETS.cinematic;
+  const duration = Math.max(2, Number(job.duration) || 30);
+  const fps = 30;
+  const title = job.title || 'lirik';
+  const artist = job.artist || 'ZaveDyaID';
+  const author = 'ZaveDyaID';
+  const fnName = toCamel(title);
+  const slug = String(title).toLowerCase().replace(/[^a-z0-9]+/g, '').slice(0, 18) || 'lirik';
+  const lines = (job.lines || []).filter((l) => l && typeof l.text === 'string');
+  const total = lines.length;
+
+  const meta = {
+    title: `${slug}.ts`, artist, author, brandTab: 'zavedown.ts', fnName,
+    width: job.width || 720, height: job.height || 1280, fps,
+    duration, totalFrames: Math.round(duration * fps), bpm: 120, beatPhase: 0,
+    gitBumpAt: Math.round(duration * 0.6 * 100) / 100, errorTimes: [], clearErrorAt: 9999,
+    fileIcon: 'TS', langLabel: 'TypeScript', tabIconCol: '#3178c6', tab2IconCol: '#9d174d',
+    accentCol: preset.accentCol, moodShift: [9998, 9999], flareWindow: [9996, 9997, 9998, 9999],
+    highlightWord: '', highlightAt: 9999, blurAmount: preset.blurAmount, monitorFx: preset.monitorFx,
+    darkFx: preset.darkFx, darkDesat: preset.darkDesat, camBold: preset.camBold,
+    scrollKeepRow: 14, seed: 2026,
+  };
+
+  // Tiap baris lirik jadi satu baris kode yang "diketik"; dua baris terakhir
+  // ditahan lebih lama supaya outro tidak kosong.
+  const out = [];
+  out.push({ num: '01', indent: 0, tokens: [
+    { text: 'export ', color: 'kw', t0: 0.0, t1: 0.12 },
+    { text: 'async ', color: 'kw', t0: 0.12, t1: 0.2 },
+    { text: 'function ', color: 'kw', t0: 0.2, t1: 0.32 },
+    { text: fnName, color: 'fn', t0: 0.32, t1: 0.5 },
+    { text: '(', color: 'brGold', t0: 0.5, t1: 0.56 },
+    { text: 'you', color: 'obj', t0: 0.56, t1: 0.66 },
+    { text: ') ', color: 'brGold', t0: 0.66, t1: 0.72 },
+    { text: '{', color: 'brViolet', t0: 0.72, t1: 0.8 },
+  ] });
+
+  const starts = [];
+  lines.forEach((l, i) => {
+    const t0 = Number(l.t) || 0;
+    const t1 = i + 1 < lines.length ? Number(lines[i + 1].t) : duration;
+    const span = Math.max(0.6, t1 - t0);
+    const typingEnd = Math.min(t1 - 0.25, t0 + Math.max(0.9, span * 0.62));
+    const text = String(l.text).slice(0, 90);
+    out.push({
+      num: String(i + 2).padStart(2, '0'),
+      indent: 2,
+      reflection: i % 3 === 1,
+      tokens: [
+        { text: 'await ', color: 'kw', t0, t1: t0 + 0.18 },
+        { text: 'say', color: 'fn', t0: t0 + 0.18, t1: t0 + 0.3 },
+        { text: '(`', color: 'punct', t0: t0 + 0.3, t1: t0 + 0.36 },
+        { text, color: 'strGold', t0: t0 + 0.36, t1: Math.max(t0 + 0.7, typingEnd), hero: 1.0 },
+        { text: '`);', color: 'brGold', t0: Math.max(t0 + 0.72, typingEnd), t1: Math.max(t0 + 0.8, typingEnd) + 0.12 },
+      ],
+    });
+    starts.push(t0);
+  });
+  out.push({ num: String(total + 2).padStart(2, '0'), indent: 0, tokens: [
+    { text: '}', color: 'brViolet', t0: Math.max(0, duration - 0.9), t1: Math.max(0.2, duration - 0.5) },
+  ] });
+
+  // Kamera: pola bergantian supaya tidak monoton, seed tetap per judul.
+  const seed = crypto.createHash('sha1').update(`${title}|${job.preset || 'cinematic'}`).digest();
+  const curvePool = ['snapOut', 'float', 'zolly', 'whip'];
+  const shots = [{ t: 0, dist: 820, yaw: 0.5, pitch: -0.2, roll: 0.12, fov: 46, trackX: 0.25, panBiasX: -18, panBiasY: 18, curve: 'snapOut' }];
+  const step = Math.max(2.2, duration / Math.max(3, Math.min(12, Math.round(duration / 3.5))));
+  let k = 0;
+  for (let t = 0.6; t < duration - 0.2; t += step, k++) {
+    const r = seed[k % seed.length] / 255;
+    const r2 = seed[(k + 5) % seed.length] / 255;
+    shots.push({
+      t: Math.round(t * 100) / 100,
+      dist: Math.round(240 + r * 380),
+      yaw: Math.round((r2 * 1.0 - 0.5) * 100) / 100,
+      pitch: Math.round((r * 0.5 - 0.25) * 100) / 100,
+      roll: Math.round((r2 * 0.3 - 0.15) * 100) / 100,
+      fov: Math.round(34 + r2 * 16),
+      trackX: Math.round((0.25 + r * 0.7) * 100) / 100,
+      panBiasX: Math.round((r2 - 0.5) * 24),
+      panBiasY: Math.round((r - 0.5) * 18),
+      curve: curvePool[k % curvePool.length],
+    });
+  }
+  shots.push({ t: duration, dist: 800, yaw: -0.28, pitch: 0.2, roll: -0.08, fov: 46, trackX: 0.25, panBiasX: -8, panBiasY: -10, curve: 'float' });
+
+  const impacts = starts.slice(0, 12).map((t, i) => ({ t: Math.max(0.25, t), s: Math.round((0.85 + (i % 3) * 0.15) * 100) / 100 }));
+
+  const logs = [
+    { t0: 0.15, t1: 0.6, prefix: 'zavedown@dev ', pCol: '#98c379', text: `~/${slug} (main*) $ bun run ${slug}.ts`, col: '#d1d5db' },
+    { t0: Math.max(1.5, duration - 2.6), t1: Math.max(2.0, duration - 2.1), prefix: '✓ ', pCol: '#98c379', text: `compiled · ${total} lyrics · 0 errors`, col: '#98c379' },
+  ];
+
+  return `// Dibuat otomatis oleh ZaveDown Studio Lirik (engine lyricsenrai by enraidev).
+export const META = ${JSON.stringify(meta, null, 1)};
+export const PALETTE = ${JSON.stringify(PALETTE_ONE_DARK, null, 1)};
+export const EXPLORER_FILES = ${JSON.stringify([
+    { indent: 1, icon: '▾', iconCol: '#9ca3af', name: 'src', col: '#cbd5e1' },
+    { indent: 2, icon: 'TS', iconCol: '#3178c6', name: meta.title, col: '#f0f6fc', active: true, git: 'M' },
+    { indent: 2, icon: 'TS', iconCol: '#56b6c2', name: meta.brandTab, col: '#9ca3af' },
+    { indent: 2, icon: 'TS', iconCol: '#3178c6', name: 'memories.d.ts', col: '#8b949e' },
+    { indent: 1, icon: '{}', iconCol: '#e5c07b', name: 'package.json', col: '#8b949e' },
+    { indent: 1, icon: 'M↓', iconCol: '#61afef', name: 'README.md', col: '#8b949e' },
+  ], null, 1)};
+export const TERMINAL_LOGS = ${JSON.stringify(logs, null, 1)};
+export const IMPACT_TIMES = ${JSON.stringify(impacts, null, 1)};
+export const ERROR_GLITCH_WINDOWS = [];
+export const RACK_FOCUS_WINDOWS = ${JSON.stringify([
+    { t0: 0.0, t1: 0.48, shift: 56.0, mode: 'intro' },
+    { t0: Math.max(0.5, duration - 1.6), t1: duration, shift: 68.0, mode: 'outro' },
+  ], null, 1)};
+export const CAMERA_SHOTS = ${JSON.stringify(shots, null, 1)};
+export const LINES = ${JSON.stringify(out, null, 1)};
+`;
+}
+
+function buildEnvelopes(job) {
+  const fps = 30;
+  const n = Math.max(120, Math.round((job.duration || 30) * fps));
+  const beat = 60 / 120;
+  const kick = [];
+  for (let f = 0; f < n; f++) {
+    const t = f / fps;
+    const phase = (((t % beat) + beat) % beat) / beat;
+    kick.push(Number(Math.exp(-phase * 6.5).toFixed(4)));
+  }
+  const vocal = kick.map((v) => Number((v * 0.66).toFixed(4)));
+  return { kick_120hz: kick, vocal_120hz: vocal, bass: kick, rms: vocal };
+}
+
+// ── static server ───────────────────────────────────────────────────────────
+function staticServer(root) {
+  const types = {
+    '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
+    '.mjs': 'text/javascript; charset=utf-8', '.json': 'application/json', '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4',
+    '.ttf': 'font/ttf', '.woff2': 'font/woff2', '.png': 'image/png', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml',
+  };
+  return http.createServer((req, res) => {
+    const p = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+    const file = path.join(root, p === '/' ? 'index.html' : p.replace(/^\/+/, ''));
+    if (!file.startsWith(root) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
+      res.writeHead(404).end('not found');
+      return;
+    }
+    res.writeHead(200, { 'Content-Type': types[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-store' });
+    fs.createReadStream(file).pipe(res);
+  });
+}
+
+// ── CDP ─────────────────────────────────────────────────────────────────────
+class CDP {
+  constructor(ws) {
+    this.ws = ws; this.id = 0; this.pending = new Map();
+    ws.addEventListener('message', (ev) => {
+      const m = JSON.parse(ev.data);
+      if (m.id && this.pending.has(m.id)) {
+        const { resolve, reject } = this.pending.get(m.id);
+        this.pending.delete(m.id);
+        if (m.error) reject(new Error(JSON.stringify(m.error))); else resolve(m.result);
+      }
+    });
+  }
+  send(method, params = {}) {
+    const id = ++this.id;
+    return new Promise((resolve, reject) => {
+      this.pending.set(id, { resolve, reject });
+      this.ws.send(JSON.stringify({ id, method, params }));
+    });
+  }
+}
+
+async function launchChrome(port, extraArgs = []) {
+  const proc = spawn(CHROME, [
+    '--headless=new', '--no-sandbox', '--hide-scrollbars', '--mute-audio', '--no-first-run',
+    '--disable-dev-shm-usage', '--force-device-scale-factor=1', '--disable-background-timer-throttling',
+    '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows',
+    ...extraArgs, `--remote-debugging-port=${port}`, 'about:blank',
+  ], { stdio: 'ignore' });
+  for (let i = 0; i < 150; i++) {
+    try {
+      const r = await fetch(`http://127.0.0.1:${port}/json/version`);
+      if (r.ok) return proc;
+    } catch { /* belum siap */ }
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  proc.kill('SIGKILL');
+  throw new Error('Chrome headless gagal start');
+}
+
+async function openStudio(port, url, readyExpr, width, height, extraArgs) {
+  const proc = await launchChrome(port, extraArgs);
+  const list = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
+  const page = list.find((t) => t.type === 'page');
+  if (!page) throw new Error('tab Chrome tidak ada');
+  const ws = new WebSocket(page.webSocketDebuggerUrl);
+  await new Promise((r, j) => { ws.addEventListener('open', r, { once: true }); ws.addEventListener('error', j, { once: true }); });
+  const cdp = new CDP(ws);
+  await cdp.send('Page.enable');
+  await cdp.send('Runtime.enable');
+  await cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: true });
+  await cdp.send('Page.navigate', { url });
+  let ok = false;
+  for (let i = 0; i < 300; i++) {
+    const r = await cdp.send('Runtime.evaluate', { expression: readyExpr, returnByValue: true });
+    if (r.result && r.result.value) { ok = true; break; }
+    await new Promise((r2) => setTimeout(r2, 120));
+  }
+  if (!ok) {
+    const err = await cdp.send('Runtime.evaluate', { expression: 'window.__studioError || document.title', returnByValue: true });
+    ws.close(); proc.kill('SIGKILL');
+    throw new Error('studio tidak siap: ' + JSON.stringify(err.result && err.result.value));
+  }
+  return { proc, ws, cdp };
+}
+
+async function renderFrames(opts) {
+  const { serveDir, query, readyExpr, seekExpr, width, height, fps, total, outDir, workers, extraArgs } = opts;
+  fs.rmSync(outDir, { recursive: true, force: true });
+  fs.mkdirSync(outDir, { recursive: true });
+  const server = staticServer(serveDir);
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const port = server.address().port;
+  const W = Math.max(1, Math.min(workers, 4));
+  const per = Math.ceil(total / W);
+  const started = Date.now();
+  const jobs = [];
+  for (let i = 0; i < W; i++) {
+    const first = i * per;
+    const last = Math.min(total, first + per);
+    if (first >= last) continue;
+    jobs.push((async () => {
+      const { proc, ws, cdp } = await openStudio(9600 + i, `http://127.0.0.1:${port}/index.html?${query}`, readyExpr, width, height, extraArgs);
+      try {
+        for (let f = first; f < last; f++) {
+          await cdp.send('Runtime.evaluate', { expression: seekExpr(f / fps) });
+          const shot = await cdp.send('Page.captureScreenshot', { format: 'jpeg', quality: 90 });
+          fs.writeFileSync(path.join(outDir, `frame_${pad5(f)}.jpg`), Buffer.from(shot.data, 'base64'));
+        }
+      } finally {
+        ws.close(); proc.kill('SIGKILL');
+      }
+    })());
+  }
+  await Promise.all(jobs);
+  server.close();
+  return { seconds: (Date.now() - started) / 1000, workers: W };
+}
+
+// ── main ────────────────────────────────────────────────────────────────────
+const jobFile = process.argv[2];
+if (!jobFile) { console.error('pakai: node studio.mjs job.json'); process.exit(2); }
+const job = JSON.parse(fs.readFileSync(jobFile, 'utf8'));
+
+const fps = Math.max(12, Math.min(60, Number(job.fps) || 30));
+const width = Number(job.width) || 720;
+const height = Number(job.height) || 1280;
+const duration = Math.max(1, Number(job.duration) || 15);
+const workers = Math.max(1, Math.min(4, Number(job.workers) || 2));
+const previewMode = !!job.preview;
+const total = previewMode ? 1 : Math.round(duration * fps);
+const previewAt = Number(job.previewAt) || Math.min(5, duration / 2);
+const workRoot = path.dirname(job.out);
+const serveDir = path.join(workRoot, 'studio');
+fs.rmSync(serveDir, { recursive: true, force: true });
+
+const engine = String(job.engine || 'lytune');
+const startedAt = Date.now();
+
+if (engine === 'lytune') {
+  await copyDir(path.join(ENGINES, 'lytune'), serveDir);
+  fs.writeFileSync(path.join(serveDir, 'song_manifest.json'), JSON.stringify(buildLytuneManifest(job)));
+  if (job.audio && fs.existsSync(job.audio)) fs.copyFileSync(job.audio, path.join(serveDir, 'song.mp3'));
+  const q = new URLSearchParams({
+    render: '1', variant: job.variant || 'vscode-cinema', theme: job.theme || 'vscode-neon-tokyo', fx: job.fx || 'none',
+  });
+  const res = await renderFrames({
+    serveDir, query: q.toString(),
+    readyExpr: '!!(window.__LYRIC_STUDIO__ && window.__LYRIC_STUDIO__.ready)',
+    seekExpr: (t) => `window.__LYRIC_STUDIO__.seekTo(${(previewMode ? previewAt : t).toFixed(5)})`,
+    width, height, fps, total, workers,
+    outDir: path.join(workRoot, 'frames'),
+  });
+  console.error(`[lytune] ${total} frame, ${res.workers} worker, ${res.seconds.toFixed(1)}s`);
+} else if (engine === 'enrai') {
+  await copyDir(path.join(ENGINES, 'enrai'), serveDir);
+  fs.mkdirSync(path.join(serveDir, 'assets'), { recursive: true });
+  fs.writeFileSync(path.join(serveDir, 'choreography.js'), buildEnraiChoreography({ ...job, width, height, duration }));
+  fs.writeFileSync(path.join(serveDir, 'assets', 'edit_envelopes.json'), JSON.stringify(buildEnvelopes({ duration })));
+  if (job.audio && fs.existsSync(job.audio)) fs.copyFileSync(job.audio, path.join(serveDir, 'assets', 'edit.mp3'));
+  const res = await renderFrames({
+    serveDir, query: `capture=1&w=${width}&h=${height}`,
+    readyExpr: '!!(window.webContentStudio && window.webContentStudio.ready)',
+    seekExpr: (t) => `window.__seek(${(previewMode ? previewAt : t).toFixed(5)})`,
+    width, height, fps, total, workers,
+    // SwiftShader: WebGL2 tanpa GPU fisik.
+    extraArgs: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
+    outDir: path.join(workRoot, 'frames'),
+  });
+  console.error(`[enrai] ${total} frame, ${res.workers} worker, ${res.seconds.toFixed(1)}s`);
+} else {
+  throw new Error('engine tidak dikenal: ' + engine);
+}
+
+const framesDir = path.join(workRoot, 'frames');
+if (previewMode) {
+  const src = path.join(framesDir, 'frame_00000.jpg');
+  if (!fs.existsSync(src)) { console.error('preview: frame tidak ada'); process.exit(1); }
+  fs.mkdirSync(path.dirname(job.preview), { recursive: true });
+  fs.copyFileSync(src, job.preview);
+  fs.rmSync(framesDir, { recursive: true, force: true });
+  fs.rmSync(serveDir, { recursive: true, force: true });
+  console.error(`[studio] preview ${job.preview}`);
+  process.exit(0);
+}
+const audioArgs = job.audio && fs.existsSync(job.audio)
+  ? ['-i', job.audio, '-map', '0:v', '-map', '1:a', '-c:a', 'aac', '-b:a', '160k', '-shortest']
+  : [];
+const ff = spawn(FFMPEG, [
+  '-y', '-loglevel', 'error', '-framerate', String(fps), '-i', path.join(framesDir, 'frame_%05d.jpg'),
+  ...audioArgs, '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p',
+  '-movflags', '+faststart', job.out,
+], { stdio: 'inherit' });
+const code = await new Promise((r) => ff.on('close', r));
+fs.rmSync(framesDir, { recursive: true, force: true });
+fs.rmSync(serveDir, { recursive: true, force: true });
+if (code !== 0) { console.error('ffmpeg gagal', code); process.exit(1); }
+console.error(`[studio] selesai ${job.out} ${((Date.now() - startedAt) / 1000).toFixed(1)}s`);

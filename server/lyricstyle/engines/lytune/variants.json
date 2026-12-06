@@ -1,0 +1,452 @@
+{
+  "vscode-cinema": {
+    "name": "VS Code Cinema",
+    "description": "Full-bleed VS Code workspace with 3D macro gimbal camera tracking the live typing cursor, phosphor OLED syntax glow, inline error/ok diagnostics, git gutter bars, and zoomed-out git push terminal outro.",
+    "best_for": ["indie pop", "romantic", "late-night coding", "emotional pop"]
+  },
+  "git-diff-story": {
+    "name": "Git Diff / PR Story",
+    "description": "Code-review diff view contrasting previous emotions (- red removed lines) against new realizations (+ green added lines), complete with commit hash header, diff counters, and 3D macro camera glide.",
+    "best_for": ["breakup", "move-on", "reflective", "ballad", "alt rock"]
+  },
+  "terminal-cli-stream": {
+    "name": "Terminal CLI Stream",
+    "description": "Full-screen zsh/tmux developer terminal streaming live commands, lyric stdout logs, animated ASCII progress bars, and real-time audio spectrum telemetry.",
+    "best_for": ["lo-fi", "chillhop", "hip-hop", "focus beats", "synth"]
+  },
+  "chat-compiler-split": {
+    "name": "Split Code + Live Output",
+    "description": "Dual-pane vertical layout: top pane types poetic syntax-highlighted code in real time while the bottom live-preview pane renders bold kinetic display typography synced to every word and beat.",
+    "best_for": ["upbeat pop", "chorus reels", "viral hooks", "R&B"]
+  },
+  "matrix-hacker-hud": {
+    "name": "Matrix / CRT Hacker HUD",
+    "description": "High-contrast CRT phosphor terminal with falling code rain, concentric beat-reactive radar rings, chromatic glitch bursts on kicks, and oversized monospace lyric statements.",
+    "best_for": ["phonk", "EDM", "cyberpunk", "hyperpop", "rap"]
+  },
+  "notebook-markdown": {
+    "name": "Interactive Notebook Cells",
+    "description": "Jupyter-inspired notebook alternating compact code cells (In [n]:) with warm editorial serif/markdown rendered output cards (Out [n]:) that glide into focus smoothly.",
+    "best_for": ["acoustic", "folk", "galau", "aesthetic study", "indie"]
+  },
+  "api-postman-response": {
+    "name": "API JSON Inspector",
+    "description": "REST API client UI (POST /api/v1/feelings -> 200 OK) streaming live syntax-highlighted JSON lyric payloads, HTTP status badges, and beat-reactive latency telemetry.",
+    "best_for": ["backend dev memes", "indie pop", "synth pop", "upbeat"]
+  },
+  "git-blame-timeline": {
+    "name": "Git Commit Graph Timeline",
+    "description": "Vertical glowing Git branch graph (HEAD -> main) where each lyric lands as a timestamped commit node with short SHA hash, conventional tag, and smooth vertical scroll.",
+    "best_for": ["storytelling", "nostalgia", "indie rock", "reflective"]
+  },
+  "ai-chat-prompt": {
+    "name": "AI Coding Agent Stream",
+    "description": "Modern AI assistant thread pairing a concise lyric prompt with a streaming syntax-highlighted code block, live token-speed indicator, and animated cursor.",
+    "best_for": ["viral tech reels", "lo-fi coding", "modern pop", "synthwave"]
+  },
+  "spotify-code-card": {
+    "name": "Liquid Glass Player + Code Pill",
+    "description": "Frosted glass music player card with BPM-synced rotating vinyl ring, bold word-highlighted lyrics, audio visualizer bars, and a translucent floating poetic code pill.",
+    "best_for": ["R&B", "dream pop", "chill", "mainstream reels", "ballad"]
+  },
+  "vim-neovim-zen": {
+    "name": "Neovim Modal Zen",
+    "description": "Minimalist distraction-free Neovim buffer with relative line numbers, block modal cursor, floating lyric banner, and two-row lualine status bar.",
+    "best_for": ["lo-fi", "ambient", "indie folk", "late-night coding", "chill"]
+  },
+  "docker-ci-pipeline": {
+    "name": "CI/CD Build Pipeline",
+    "description": "GitHub Actions / Docker multi-stage build runner with 4-step live pipeline stepper, streaming timestamped build logs, and progress telemetry.",
+    "best_for": ["electronic", "synth pop", "upbeat", "dev reels", "hip-hop"]
+  },
+  "sql-database-query": {
+    "name": "SQL Query & Result Table",
+    "description": "Database client executing a live-typed SELECT query over feelings and rendering an interactive result grid with active row highlight and energy meter.",
+    "best_for": ["indie pop", "storytelling", "backend memes", "groove"]
+  },
+  "debugger-stacktrace": {
+    "name": "Live Debugger & Watch Panel",
+    "description": "IDE step-debugger paused on active lyric breakpoints with live watch expression state, memory telemetry, and synchronized call-stack frames.",
+    "best_for": ["breakup", "alt rock", "emotional pop", "reflective"]
+  },
+  "macos-spotlight-cmd": {
+    "name": "Raycast / Command Palette",
+    "description": "Frosted-glass Spotlight/Raycast command palette modal featuring word-highlighted lyric search queries, live-typing action code, and shortcut hints.",
+    "best_for": ["dream pop", "R&B", "modern pop", "aesthetic reels"]
+  },
+  "bsod-kernel-panic": {
+    "name": "Kernel Panic / Glitch Crash",
+    "description": "Theme-adaptive fatal exception crash screen with oversized chromatic glitch lyric statements, fault-address code registers, and core-dump progress.",
+    "best_for": ["phonk", "hyperpop", "cyberpunk", "EDM", "trap"]
+  },
+  "slack-dev-thread": {
+    "name": "Dev Chat / Discord Code Thread",
+    "description": "Engineering team channel thread where each lyric arrives as a live message with avatar badge, embedded code block, beat-reactive reactions, and typing indicator.",
+    "best_for": ["indie pop", "upbeat", "dev humor", "storytelling"]
+  },
+  "audio-oscilloscope-ide": {
+    "name": "Synth Oscilloscope + Live Code",
+    "description": "Dual-trace harmonic audio oscilloscope and 32-band spectrum canvas paired with bold word-highlighted lyrics and a live-coding TidalCycles/TS deck.",
+    "best_for": ["synthwave", "electronic", "EDM", "city pop", "lo-fi"]
+  },
+  "kanban-sprint-board": {
+    "name": "Linear / Issue Tracker Card",
+    "description": "Editorial sprint tracker displaying each lyric as an active ticket card with priority badge, live-typed implementation snippet, and 3-lane sprint flow.",
+    "best_for": ["acoustic", "indie rock", "ballad", "study vibes"]
+  },
+  "retro-bios-boot": {
+    "name": "Retro BIOS / POST Boot Screen",
+    "description": "Double-bordered CRT Award BIOS POST screen with hardware diagnostics, [ OK ] / [LOAD] boot log lines, block cursor, and function-key footer.",
+    "best_for": ["chiptune", "retro", "vaporwave", "synth", "lo-fi"]
+  },
+  "chrome-devtools-network": {
+    "name": "DevTools Network Waterfall",
+    "description": "Browser Network Inspector streaming POST /lyric requests with staggered waterfall timing bars, HTTP status telemetry, and live JSON/code response preview.",
+    "best_for": ["synth pop", "indie pop", "dev memes", "electronic", "upbeat"]
+  },
+  "kubernetes-pod-monitor": {
+    "name": "Kubernetes k9s Monitor",
+    "description": "k9s cluster dashboard tracking live pod health, CPU/MEM beat pulses, and streaming kubectl logs paired with syntax-highlighted lyric code.",
+    "best_for": ["hip-hop", "techno", "cyberpunk", "coding beats", "trap"]
+  },
+  "figma-design-inspect": {
+    "name": "Figma Canvas + Dev Inspect",
+    "description": "Interactive design canvas featuring corner selection handles, redline bounding dimensions, word-highlighted lyric typography, and a Dev Mode CSS/code drawer.",
+    "best_for": ["dream pop", "R&B", "modern pop", "aesthetic reels", "UI design"]
+  },
+  "regex-live-matcher": {
+    "name": "Regex101 Live Matcher",
+    "description": "Live regular expression debugger highlighting matched lyric tokens in glowing accent pills alongside captured groups and executable code statements.",
+    "best_for": ["indie pop", "rap", "alt rock", "lyrical", "upbeat"]
+  },
+  "htop-system-monitor": {
+    "name": "Linux htop / btop Telemetry",
+    "description": "ASCII system resource monitor with 4 beat-reactive telemetry meters (CPU0, CPU1, BEAT, SYNC), active lyric banner, and live process table.",
+    "best_for": ["lo-fi", "chillhop", "focus beats", "synth", "deep house"]
+  },
+  "github-contrib-heatmap": {
+    "name": "GitHub Contribution Heatmap",
+    "description": "Developer profile heatmap with a deterministic 16x7 beat-reactive contribution grid, streak telemetry, and a pinned lyric commit card.",
+    "best_for": ["indie folk", "late-night coding", "lo-fi", "reflective", "pop"]
+  },
+  "markdown-docs-preview": {
+    "name": "MDX Editorial Docs Split",
+    "description": "Dual-pane documentation editor pairing raw MDX markdown & fenced code above with warm rendered serif editorial typography and a hairline progress bar below.",
+    "best_for": ["acoustic", "ballad", "galau", "folk", "study vibes"]
+  },
+  "apple-music-code-stage": {
+    "name": "Kinetic Focus Lyrics + Code",
+    "description": "Full-bleed focus lyric stage with softly faded previous/next lines framing oversized word-by-word highlighted lyrics and a minimalist floating code ticker.",
+    "best_for": ["R&B", "pop", "ballad", "mainstream reels", "dream pop"]
+  },
+  "hex-memory-dumper": {
+    "name": "Hex Editor / Disassembler",
+    "description": "Low-level memory inspector decoding active lyric characters into live hex offsets, byte pairs, ASCII columns, and assembly/code instructions.",
+    "best_for": ["phonk", "EDM", "cyberpunk", "industrial", "hyperpop"]
+  },
+  "circuit-pcb-trace": {
+    "name": "PCB Circuit Board Trace",
+    "description": "Deterministic 45-degree copper trace and via network animated with beat signal pulses around a central microchip displaying lyrics and embedded code.",
+    "best_for": ["electronic", "synthwave", "techno", "ambient", "minimal"]
+  },
+  "npm-package-installer": {
+    "name": "Package Manager Install Tree",
+    "description": "CLI dependency resolver rendering each lyric phrase as an installed package node in an ASCII tree with live spinner, package card, and timing stats.",
+    "best_for": ["dev humor", "indie pop", "lo-fi coding", "upbeat"]
+  },
+  "websocket-packet-sniffer": {
+    "name": "WebSocket Frame Sniffer",
+    "description": "Real-time bidirectional socket inspector alternating outgoing/incoming lyric frames with expanded payload telemetry and live typing code.",
+    "best_for": ["synth pop", "electronic", "hyperpop", "tech reels"]
+  },
+  "swagger-openapi-spec": {
+    "name": "GraphQL / OpenAPI Playground",
+    "description": "Interactive GraphQL query editor typing structured lyric queries on top while streaming glowing JSON + display lyric responses below.",
+    "best_for": ["indie pop", "modern pop", "R&B", "lo-fi"]
+  },
+  "cassette-tape-deck": {
+    "name": "Analog Cassette Deck + Code",
+    "description": "Warm retro cassette deck with dual BPM-synced spinning reels, printed track label, 16-bar VU meter, and floating code ticker strip.",
+    "best_for": ["lo-fi", "chillhop", "jazzhop", "nostalgia", "city pop"]
+  },
+  "shader-audio-orb": {
+    "name": "Audio-Reactive Orb + Code",
+    "description": "Concentric wireframe audio orb with radial beat-reactive spikes on canvas paired with centered word-highlighted lyrics and a floating code pill.",
+    "best_for": ["synthwave", "EDM", "vaporwave", "dream pop", "ambient"]
+  },
+  "redis-cache-monitor": {
+    "name": "Redis CLI & Cache Monitor",
+    "description": "In-memory Redis server monitor displaying hit-rate telemetry, active key/TTL inspection, and streaming MONITOR lyric commands.",
+    "best_for": ["indie pop", "synth pop", "dev memes", "lo-fi coding", "electronic"]
+  },
+  "terraform-plan-diff": {
+    "name": "Terraform IaC Plan Diff",
+    "description": "Infrastructure-as-code plan view rendering each lyric as a live-typed HCL resource block with resource change summary and apply progress.",
+    "best_for": ["breakup", "move-on", "reflective", "storytelling", "alt rock"]
+  },
+  "blender-node-graph": {
+    "name": "Shader / Blueprint Node Graph",
+    "description": "Visual shader node network with glowing cubic Bezier wires and beat signal pulses connecting Audio Input, Lyric Shader, and Code Output nodes.",
+    "best_for": ["EDM", "cyberpunk", "hyperpop", "synthwave", "electronic"]
+  },
+  "ascii-donut-terminal": {
+    "name": "Generative 3D ASCII Torus",
+    "description": "Real-time deterministic 3D ASCII donut rotating to the track's BPM and energy alongside bold lyric readouts and syntax-highlighted code.",
+    "best_for": ["chiptune", "lo-fi", "techno", "coding beats", "retro"]
+  },
+  "polaroid-exif-frame": {
+    "name": "35mm Film / EXIF Code Card",
+    "description": "Darkroom matte frame pairing warm editorial serif lyrics with camera EXIF exposure telemetry, film frame counter, and poetic code strip.",
+    "best_for": ["acoustic", "folk", "ballad", "galau", "nostalgia"]
+  },
+  "drum-machine-sequencer": {
+    "name": "TR-808 Step Sequencer",
+    "description": "Hardware drum machine grid with a 4x16 beat-synced step matrix, sweeping playhead, LCD lyric screen, and live code bar.",
+    "best_for": ["hip-hop", "chillhop", "lo-fi", "trap", "electronic"]
+  },
+  "stock-ticker-bloomberg": {
+    "name": "Quant Terminal + Sparkline",
+    "description": "Financial quant dashboard with live energy/beat area sparkline chart, order-book tick feed, headline lyric, and code formula.",
+    "best_for": ["phonk", "upbeat", "rap", "hype", "dev humor"]
+  },
+  "macos-notification-stack": {
+    "name": "Glass Push Notification Stack",
+    "description": "Lockscreen clock header with stacked frosted-glass notification cards expanding the active lyric and embedded syntax-highlighted code.",
+    "best_for": ["R&B", "dream pop", "modern pop", "late-night", "reels"]
+  },
+  "github-pr-checks": {
+    "name": "GitHub PR Merge & CI Checks",
+    "description": "Pull Request merge card tracking 4 live CI status checks, active lyric PR title, typing implementation snippet, and merge readiness badge.",
+    "best_for": ["indie rock", "upbeat pop", "dev reels", "storytelling"]
+  },
+  "gameboy-pixel-hud": {
+    "name": "Retro 8-Bit RPG Dialogue",
+    "description": "Handheld RPG battle HUD with HP/MP energy bars, classic dialogue box featuring word-highlighted lyrics, and an [EQUIP CODE] panel.",
+    "best_for": ["chiptune", "indie pop", "retro", "gaming", "lo-fi"]
+  },
+  "ssh-server-motd": {
+    "name": "Linux SSH MOTD Banner",
+    "description": "Clean remote SSH login banner with system MOTD telemetry strip, featured lyric quote card, and live typing shell prompt.",
+    "best_for": ["chill", "ambient", "focus beats", "indie folk", "lo-fi"]
+  },
+  "piano-roll-midi": {
+    "name": "DAW MIDI Piano Roll",
+    "description": "Digital audio workstation piano roll scrolling deterministic MIDI notes across a glowing playhead paired with bold lyrics and live code.",
+    "best_for": ["synthwave", "city pop", "electronic", "EDM", "pop"]
+  },
+  "qr-matrix-badge": {
+    "name": "Cybernetic Pass / Data Matrix",
+    "description": "Futuristic digital pass card featuring a deterministic 11x11 data-matrix grid hashed from each lyric line alongside code barcode telemetry.",
+    "best_for": ["hyperpop", "cyberpunk", "phonk", "upbeat", "electronic"]
+  },
+  "browser-console-repl": {
+    "name": "Interactive JS/TS REPL",
+    "description": "Live browser console REPL alternating evaluated code inputs and lyric string outputs with energy diagnostic badges.",
+    "best_for": ["indie pop", "dev humor", "lo-fi coding", "synth pop"]
+  },
+  "zen-typewriter-minimal": {
+    "name": "Swiss Minimalist Kinetic Code",
+    "description": "Generous-whitespace editorial Swiss layout with thin timestamp header, centered word-highlighted lyric, hairline progress, and quiet code line.",
+    "best_for": ["acoustic", "ambient", "ballad", "study vibes", "indie"]
+  },
+  "wireshark-packet-trace": {
+    "name": "Wireshark Packet Inspector",
+    "description": "Live network protocol dissector table with color-coded frame rows, hex/ASCII payload pane, and streaming lyric TCP segments.",
+    "best_for": ["electronic", "cyberpunk", "tech reels", "techno", "synth pop"]
+  },
+  "grafana-metrics-panel": {
+    "name": "Grafana Telemetry Dashboard",
+    "description": "Dark observability dashboard with live latency/BPM stat cards, beat-reactive time-series area graph, and PromQL lyric annotations.",
+    "best_for": ["synthwave", "dev memes", "indie pop", "deep house", "upbeat"]
+  },
+  "win95-desktop-dialog": {
+    "name": "Retro OS 95 Dialog",
+    "description": "Nostalgic beveled pixel OS dialog box over teal desktop grid featuring classic title bar, warning/lyric message, and live code textbox.",
+    "best_for": ["vaporwave", "chiptune", "retro", "lo-fi", "city pop"]
+  },
+  "cinema-letterbox-sub": {
+    "name": "Anamorphic Cinema Subtitle",
+    "description": "2.39:1 matte letterbox film stage with subtle vignette grain, serif widescreen subtitles, camera timecode, and minimalist bottom code bar.",
+    "best_for": ["ballad", "editorial", "indie folk", "acoustic", "film score"]
+  },
+  "leetcode-judge-pass": {
+    "name": "LeetCode / Online Judge",
+    "description": "Competitive programming judge UI executing syntax-highlighted lyric solutions against beat testcases with glowing Accepted (0ms) verdict pills.",
+    "best_for": ["dev humor", "coding beats", "upbeat pop", "synth pop", "lo-fi"]
+  },
+  "raytracing-wireframe-cube": {
+    "name": "3D Wireframe Cube HUD",
+    "description": "Real-time 3D perspective wireframe cube rotating smoothly to BPM and beat energy inside a sci-fi viewport with kinetic lyrics and code.",
+    "best_for": ["EDM", "synthwave", "cyberpunk", "electronic", "hyperpop"]
+  },
+  "vinyl-record-turntable": {
+    "name": "Turntable Vinyl Deck",
+    "description": "Realistic rotating vinyl platter with concentric grooves, angled tonearm tracking progress, word-synced lyrics, and compact code tag.",
+    "best_for": ["lo-fi", "jazzhop", "R&B", "city pop", "soul"]
+  },
+  "git-merge-conflict": {
+    "name": "Git Merge Conflict Resolver",
+    "description": "Interactive merge conflict block contrasting <<<<<<< HEAD emotion with >>>>>>> main lyric resolution and glowing Accept Both action strip.",
+    "best_for": ["breakup", "alt rock", "emo", "move-on", "indie rock"]
+  },
+  "docker-compose-stack": {
+    "name": "Docker Compose Stack",
+    "description": "Multi-container orchestration feed streaming healthy service containers, live stdout lyric logs, and compose YAML snippets.",
+    "best_for": ["tech reels", "electronic", "hip-hop", "focus beats"]
+  },
+  "neofetch-system-card": {
+    "name": "Linux Neofetch Info Card",
+    "description": "Classic terminal system summary with glowing ASCII art badge, key-value track/BPM stats, palette color blocks, and lyric shell prompt.",
+    "best_for": ["lo-fi", "coding beats", "ambient", "indie folk", "chill"]
+  },
+  "notion-minimal-doc": {
+    "name": "Notion Editorial Page",
+    "description": "Clean knowledge-base page card with cover accent bar, callout quote block for word-synced lyrics, and inline syntax-highlighted code block.",
+    "best_for": ["acoustic", "study vibes", "dream pop", "galau", "aesthetic"]
+  },
+  "cyber-radar-sonar": {
+    "name": "Tactical Radar Sonar",
+    "description": "Rotating green/cyan tactical radar sweep on canvas pinging deterministic beat targets alongside bold HUD lyrics and code telemetry.",
+    "best_for": ["phonk", "techno", "EDM", "trap", "cyberpunk"]
+  },
+  "storybook-component-doc": {
+    "name": "Storybook UI Component Spec",
+    "description": "Frontend component workshop showcasing a live-rendered LyricCard preview canvas paired with interactive props table and JSX code snippet.",
+    "best_for": ["indie pop", "modern pop", "R&B", "UI design", "upbeat"]
+  },
+  "matrix-audio-equalizer": {
+    "name": "LED Spectrum Analyzer",
+    "description": "24-band segmented vintage LED graphic equalizer with falling peak-hold caps driving kinetic lyrics and live DSP code.",
+    "best_for": ["EDM", "synthwave", "house", "hip-hop", "phonk"]
+  },
+  "cyber-receipt-thermal": {
+    "name": "Thermal Code Receipt",
+    "description": "Stylized perforated digital receipt printing itemized lyric timestamps, beat subtotal, checksum barcode, and monospace code footer.",
+    "best_for": ["indie pop", "aesthetic reels", "R&B", "lo-fi", "modern pop"]
+  },
+  "iphone-imessage-typing": {
+    "name": "iMessage Midnight Chat",
+    "description": "Authentic iOS midnight message thread with glowing outgoing bubbles, animated 3-dot typing indicator, Delivered timestamp, and bottom code reaction bar.",
+    "best_for": ["R&B", "galau", "viral reels", "indie pop", "late-night"]
+  },
+  "instagram-notes-lyric": {
+    "name": "Instagram Notes Bubble",
+    "description": "Floating frosted-glass thought bubble hovering above a glowing avatar ring with live equalizer bars, bold centered lyric, and subtle code footer.",
+    "best_for": ["TikTok", "IG Reels", "indie pop", "dream pop", "acoustic"]
+  },
+  "cursor-ai-composer": {
+    "name": "Cursor AI Agent Composer",
+    "description": "Modern AI IDE Composer card pairing agent thought chips, glowing green diff patches, Accept All pill, and kinetic lyric headline.",
+    "best_for": ["dev memes", "coding beats", "synth pop", "upbeat", "tech reels"]
+  },
+  "lyrics-karaoke-glow": {
+    "name": "Viral TikTok Word-Pop Glow",
+    "description": "Oversized centered kinetic word-by-word typography highlighting each spoken word in a glowing accent pill with a quiet code bar below.",
+    "best_for": ["TikTok", "phonk", "EDM", "pop", "chorus hooks"]
+  },
+  "iphone-notes-confession": {
+    "name": "Apple Notes Late-Night Draft",
+    "description": "Minimalist dark iOS Notes editor stamped Today at 02:17 AM typing raw midnight confessions with blinking yellow cursor and code comment strip.",
+    "best_for": ["acoustic", "ballad", "sad vibes", "folk", "storytelling"]
+  },
+  "macro-cursor-zoom-type": {
+    "name": "Viral Cursor-Follow Zoom Type",
+    "description": "Macro 3D camera zooming 1.48x and panning left-to-right tracking every typed character and neon block caret before pulling back cleanly.",
+    "best_for": ["viral reels", "TikTok", "indie pop", "coding beats", "synth pop"]
+  },
+  "google-search-zoom": {
+    "name": "Search Bar Autocomplete Zoom",
+    "description": "Close-up panning across a glowing search bar typing out each lyric with live autocomplete suggestion chips and code query.",
+    "best_for": ["TikTok", "dev humor", "pop", "upbeat", "viral edits"]
+  },
+  "typewriter-carriage-zoom": {
+    "name": "Paper Typewriter Carriage Pan",
+    "description": "Warm editorial paper sheet gliding horizontally like a vintage mechanical typewriter carriage with ink-stamp bounce and monospace footnote.",
+    "best_for": ["acoustic", "folk", "ballad", "storytelling", "indie"]
+  },
+  "whatsapp-dark-chat": {
+    "name": "WhatsApp Dark Chat & Voice Note",
+    "description": "Dark WhatsApp conversation with mengetik indicator, beat-reactive voice-note waveform pill, outgoing green bubble with blue ticks, and code bar.",
+    "best_for": ["galau", "R&B", "viral reels", "Indonesian pop", "late-night"]
+  },
+  "capcut-3d-tilt-bounce": {
+    "name": "Viral 3D Perspective Tilt-Bounce",
+    "description": "Floating glossy 3D lyric card swinging through perspective rotateX/rotateY angles with beat-synced zoom punch and layered glow.",
+    "best_for": ["phonk", "EDM", "TikTok edits", "chorus hooks", "hyperpop"]
+  },
+  "tiktok-live-stream": {
+    "name": "TikTok LIVE Comment & Hearts",
+    "description": "Vertical LIVE stream frame with viewer counter pill, scrolling translucent comments, zoomed pinned lyric box, and floating hearts.",
+    "best_for": ["TikTok", "IG Reels", "pop", "EDM", "live vibes"]
+  },
+  "arc-browser-url-zoom": {
+    "name": "Browser Command URL Zoom",
+    "description": "Floating browser command bar zooming in and panning across https://lytune.dev/ slugs as lyrics type above a glass stage card.",
+    "best_for": ["tech reels", "synth pop", "indie", "UI showcase"]
+  },
+  "handycam-rec-viewfinder": {
+    "name": "90s Camcorder REC Zoom Frame",
+    "description": "Retro optical viewfinder with corner focus brackets, blinking red REC dot, battery HUD, dynamic 1.0x-2.4x zoom slider, and lyric subtitle.",
+    "best_for": ["lo-fi", "city pop", "nostalgia", "vaporwave", "indie rock"]
+  },
+  "instagram-close-friends": {
+    "name": "IG Story Close-Friends Sticker",
+    "description": "Multi-segment IG Story progress bars, green Close Friends star badge, tilted frosted lyric sticker with word-pop, and code reply bar.",
+    "best_for": ["IG Reels", "R&B", "indie pop", "dream pop", "galau"]
+  },
+  "spotify-wrapped-poster": {
+    "name": "Wrapped Aura Kinetic Poster",
+    "description": "Vibrant dual-gradient aura orb backdrop with stacked bold poster typography, TOP 0.01% TRACK badge, and monospace code receipt strip.",
+    "best_for": ["pop", "dance", "year-end", "TikTok", "upbeat"]
+  },
+  "discord-cyber-dm": {
+    "name": "Discord Dark DM & Rich Presence",
+    "description": "Dark Discord channel pairing a live Listening to Track Rich Presence embed card with typing indicator and syntax-highlighted code block.",
+    "best_for": ["gaming", "dev memes", "EDM", "phonk", "lo-fi"]
+  },
+  "sublime-minimap-zoom": {
+    "name": "IDE Minimap & Caret Tracking",
+    "description": "Close-up zoomed editor panning smoothly with the glowing caret alongside a live scrolling code minimap rail on the right.",
+    "best_for": ["coding beats", "synthwave", "lo-fi", "ambient"]
+  },
+  "kinetic-crash-zoom": {
+    "name": "Beat-Sync Strobe Crash-Zoom",
+    "description": "High-impact chorus frame with rhythmic focal-length zoom punches, RAW 60FPS corner crop marks, and slammed bold lyric typography.",
+    "best_for": ["phonk", "trap", "EDM", "rock chorus", "hype"]
+  },
+  "cinema-pause-overlay": {
+    "name": "Streaming Pause HUD Frame",
+    "description": "Darkened cinematic streaming pause overlay with S01:E07 title badge, warm yellow italic film subtitle, red scrub bar, and code line.",
+    "best_for": ["ballad", "editorial", "sad vibes", "soundtrack", "indie"]
+  },
+  "waveform-seekbar-zoom": {
+    "name": "Audio Waveform Playhead Zoom",
+    "description": "Dense 36-bar interactive audio waveform lighting up cleanly across a center playhead above bold synced lyrics and live code.",
+    "best_for": ["house", "electronic", "rap", "hip-hop", "pop"]
+  },
+  "sniper-hud-reticle": {
+    "name": "Tactical Lock-On Zoom Frame",
+    "description": "Contracting tactical reticle brackets locking and zooming onto each new lyric line with live ZOOM 2.8x telemetry and coordinates.",
+    "best_for": ["phonk", "cyberpunk", "techno", "trap", "gaming"]
+  },
+  "figma-infinite-canvas": {
+    "name": "Infinite Canvas Pan & Zoom",
+    "description": "Dotted design canvas with 164% zoom badge smoothly panning onto an active selection artboard frame paired with JSX lyric code.",
+    "best_for": ["UI design", "dream pop", "indie pop", "modern reels"]
+  },
+  "ai-slash-command-zoom": {
+    "name": "Slash-Command /lyrics Zoom",
+    "description": "Dark editor zooming closely onto a typed /lyrics slash command chip expanding an AI sparkle output card and syntax-highlighted code.",
+    "best_for": ["AI reels", "dev memes", "tech", "upbeat pop"]
+  },
+  "instant-polaroid-frame": {
+    "name": "35mm Instant Film Frame",
+    "description": "Softly swaying instant-film frame featuring a developing gradient exposure window, bold handwritten-style lyric caption, and EXIF code stamp.",
+    "best_for": ["nostalgia", "acoustic", "indie folk", "ballad", "memories"]
+  },
+  "spatial-vision-glass": {
+    "name": "VisionOS Spatial Glass Stage",
+    "description": "Frosted spatial glass window floating in 3D perspective above a glowing bottom grabber bar and angled background code terminal.",
+    "best_for": ["dream pop", "future bass", "electronic", "aesthetic tech"]
+  }
+}
