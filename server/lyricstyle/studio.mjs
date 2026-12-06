@@ -345,7 +345,7 @@ async function openStudio(port, profileDir, url, readyExpr, width, height, extra
 }
 
 async function renderFrames(opts) {
-  const { serveDir, query, readyExpr, seekExpr, width, height, fps, total, outDir, workers, extraArgs, preview } = opts;
+  const { serveDir, query, readyExpr, seekExpr, width, height, fps, total, outDir, workers, extraArgs } = opts;
   fs.rmSync(outDir, { recursive: true, force: true });
   fs.mkdirSync(outDir, { recursive: true });
   const server = staticServer(serveDir);
@@ -363,6 +363,18 @@ async function renderFrames(opts) {
       const cdpPort = await freePort();
       const profileDir = path.join(path.dirname(outDir), `chrome-${i}-${crypto.randomBytes(3).toString('hex')}`);
       const { proc, ws, cdp } = await openStudio(cdpPort, profileDir, `http://127.0.0.1:${port}/index.html?${query}`, readyExpr, width, height, extraArgs);
+      if (process.env.STUDIO_DIAG) {
+        const gl = await cdp.send('Runtime.evaluate', {
+          expression: `(() => { const c = document.getElementById('stage'); const g = c && c.getContext('webgl2'); if (!g) return { webgl2: false }; const d = g.getExtension('WEBGL_debug_renderer_info'); return { webgl2: true, renderer: d ? g.getParameter(d.UNMASKED_RENDERER_WEBGL) : g.getParameter(g.RENDERER), size: [c.width, c.height], lost: g.isContextLost(), err: window.__studioError || null }; })()`,
+          returnByValue: true,
+        });
+        console.error('[diag] gl', JSON.stringify(gl.result && gl.result.value));
+        const px = await cdp.send('Runtime.evaluate', {
+          expression: `(() => { const c = document.getElementById('stage'); const g = c && c.getContext('webgl2'); if (!g) return null; const p = new Uint8Array(4); const out = []; for (const [x,y] of [[5,5],[240,400],[470,840]]) { g.readPixels(x,y,1,1,g.RGBA,g.UNSIGNED_BYTE,p); out.push([p[0],p[1],p[2],p[3]]); } return out; })()`,
+          returnByValue: true,
+        });
+        console.error('[diag] pixels', JSON.stringify(px.result && px.result.value));
+      }
       try {
         for (let f = first; f < last; f++) {
           await cdp.send('Runtime.evaluate', { expression: seekExpr(f / fps) });
@@ -376,22 +388,7 @@ async function renderFrames(opts) {
             const shot = await cdp.send('Page.captureScreenshot', { format: 'jpeg', quality: 90 });
             return Buffer.from(shot.data, 'base64');
           };
-          let buf = await grab();
-          if (preview) {
-            // Engine 3D baru melukis setelah WebGL/shader siap; tangkapan
-            // pertama bisa hitam total (JPEG ~3 KB). Ulangi seek + tangkap
-            // sampai ada isi, kalau tidak ketiga preset Sinema tampak sama.
-            const waitPaint = () => cdp.send('Runtime.evaluate', {
-              expression: 'new Promise((r)=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(1))))',
-              awaitPromise: true, returnByValue: true,
-            });
-            for (let t = 0; t < 15 && buf.length < 12000; t++) {
-              await new Promise((r) => setTimeout(r, 400));
-              await cdp.send('Runtime.evaluate', { expression: seekExpr(f / fps) });
-              await waitPaint();
-              buf = await grab();
-            }
-          }
+          const buf = await grab();
           fs.writeFileSync(path.join(outDir, `frame_${pad5(f)}.jpg`), buf);
         }
       } finally {
@@ -466,7 +463,6 @@ if (engine === 'lytune') {
     // SwiftShader: WebGL2 tanpa GPU fisik.
     extraArgs: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
     outDir: path.join(workRoot, 'frames'),
-    preview: previewMode,
   });
   console.error(`[enrai] ${total} frame, ${res.workers} worker, ${res.seconds.toFixed(1)}s`);
 } else {
