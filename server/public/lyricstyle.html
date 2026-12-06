@@ -134,6 +134,10 @@
       <label>PREVIEW LAGU — putar lagunya, lalu tandai awal &amp; akhir dari posisi lagu</label>
       <audio id="play" controls playsinline preload="metadata"></audio>
       <div class="row" style="margin-top:8px">
+        <button id="skipBack" class="ghost" style="margin-top:0">−10 DETIK</button>
+        <button id="skipFwd" class="ghost" style="margin-top:0">+10 DETIK</button>
+      </div>
+      <div class="row" style="margin-top:8px">
         <button id="markStart" class="ghost" style="margin-top:0">AWAL DI SINI</button>
         <button id="markEnd" class="ghost" style="margin-top:0">AKHIR DI SINI</button>
       </div>
@@ -348,11 +352,11 @@ function syncSegment(which) {
   $('endRange').max = String(Math.round(scale));
   $('startRange').value = String(start);
   $('endRange').value = String(end);
-  refreshSegmentInfo();
+  refreshSegmentInfo(which);
   drawBar();
 }
 
-function refreshSegmentInfo() {
+function refreshSegmentInfo(which) {
   const { start, end } = segFromInputs();
   const inWin = lines.filter((l) => l.t >= start && l.t <= end);
   const dur = Math.round((end - start) * 10) / 10;
@@ -393,6 +397,14 @@ player.ontimeupdate = () => {
   drawBar();
 };
 player.onloadedmetadata = drawBar;
+
+// ── skip 10 detik: native controls punya seek bar, tapi tombol ini yang dipakai cek cepat ──
+const skipBy = (delta) => {
+  if (!isFinite(player.duration) || !player.duration) return;
+  player.currentTime = Math.min(player.duration, Math.max(0, (player.currentTime || 0) + delta));
+};
+$('skipBack').onclick = () => skipBy(-10);
+$('skipFwd').onclick = () => skipBy(10);
 
 $('markStart').onclick = () => {
   $('start').value = String(Math.round((player.currentTime || 0) * 10) / 10);

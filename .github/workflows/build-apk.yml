@@ -223,7 +223,8 @@ jobs:
             - **Studio Lirik**: cari lagunya pakai **kata kunci** (mis. "sempurna") atau tempel
               link YouTube — audio + liriknya diambil otomatis (caption resmi/otomatis, atau
               deteksi audio kalau tidak ada caption). **Preview lagu bisa diputar** langsung di
-              app, lalu tandai **awal & akhir** dari posisi lagu (10-60 detik, liriknya ikut
+              app, dengan **skip ±10 detik** dan **slider yang bisa digeser** buat ngecek bagian
+              tertentu, lalu tandai **awal & akhir** dari posisi lagu (10-60 detik, liriknya ikut
               digeser). Ada isian **opening** (teks pembuka) dan **ending/watermark** bebas
               (default © ZaveDown). Gayanya — **90 gaya tulis kode** × **30 tema** × **8 efek
               kamera**, atau **Sinema 3D**, atau 36 gaya ringan. **FPS 30/60/120**, kualitas

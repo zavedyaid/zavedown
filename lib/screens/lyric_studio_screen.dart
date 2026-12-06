@@ -37,6 +37,14 @@ class LyricStudioScreen extends StatefulWidget {
   State<LyricStudioScreen> createState() => _LyricStudioScreenState();
 }
 
+/// Posisi preview setelah geser/skip: tidak boleh < 0 dan tidak lewat durasi lagu.
+double lyricSeekTarget(double pos, int deltaSeconds, double total) {
+  final target = pos + deltaSeconds;
+  if (target <= 0) return 0;
+  if (total > 0 && target > total) return total;
+  return target;
+}
+
 enum _Stage { idle, uploading, rendering, fetching, done }
 
 class _LyricStudioScreenState extends State<LyricStudioScreen> {
@@ -83,6 +91,7 @@ class _LyricStudioScreenState extends State<LyricStudioScreen> {
   /// Preview lagu (audio di server) + posisi putar saat ini.
   VideoPlayerController? _preview;
   double _previewPos = 0;
+  bool _previewDragging = false; // sedang geser slider: listener jangan lawan posisi
 
   /// Hasil pencarian lagu (kata kunci di YouTube).
   final List<LyricSearchHit> _hits = [];
@@ -353,7 +362,7 @@ class _LyricStudioScreenState extends State<LyricStudioScreen> {
     if (!mounted) return;
     setState(() => _preview = c);
     c.addListener(() {
-      if (!mounted) return;
+      if (!mounted || _previewDragging) return;
       final pos = c.value.position.inMilliseconds / 1000;
       if ((pos - _previewPos).abs() > 0.2) setState(() => _previewPos = pos);
     });
@@ -365,6 +374,23 @@ class _LyricStudioScreenState extends State<LyricStudioScreen> {
     if (c == null) return;
     c.value.isPlaying ? c.pause() : c.play();
     setState(() {});
+  }
+
+  /// Geser preview ke detik tertentu (slider / tombol skip).
+  Future<void> _seekPreview(double seconds) async {
+    final c = _preview;
+    if (c == null) return;
+    final total = c.value.duration.inMilliseconds / 1000.0;
+    final target = total <= 0 ? (seconds < 0 ? 0.0 : seconds) : seconds.clamp(0.0, total);
+    await c.seekTo(Duration(milliseconds: (target * 1000).round()));
+    if (!mounted) return;
+    setState(() => _previewPos = target);
+  }
+
+  /// Lompat 10 detik ke belakang/depan tanpa keluar dari durasi lagu.
+  Future<void> _skipPreview(int deltaSeconds) async {
+    final total = (_preview?.value.duration.inMilliseconds ?? 0) / 1000.0;
+    await _seekPreview(lyricSeekTarget(_previewPos, deltaSeconds, total));
   }
 
   void _markStart() {
@@ -1100,16 +1126,34 @@ class _LyricStudioScreenState extends State<LyricStudioScreen> {
                   Row(
                     children: [
                       GestureDetector(
+                        onTap: _busy ? null : () => _skipPreview(-10),
+                        child: Icon(
+                          Icons.replay_10,
+                          size: 26,
+                          color: ZavColors.accent,
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      GestureDetector(
                         onTap: _busy ? null : _togglePreview,
                         child: Icon(
                           (_preview?.value.isPlaying ?? false)
                               ? Icons.pause_circle_filled
                               : Icons.play_circle_filled,
-                          size: 30,
+                          size: 32,
                           color: ZavColors.accent,
                         ),
                       ),
-                      const SizedBox(width: 8),
+                      const SizedBox(width: 4),
+                      GestureDetector(
+                        onTap: _busy ? null : () => _skipPreview(10),
+                        child: Icon(
+                          Icons.forward_10,
+                          size: 26,
+                          color: ZavColors.accent,
+                        ),
+                      ),
+                      const SizedBox(width: 10),
                       Expanded(
                         child: Text(
                           '${_previewPos.toStringAsFixed(1)}s / '
@@ -1119,6 +1163,27 @@ class _LyricStudioScreenState extends State<LyricStudioScreen> {
                       ),
                     ],
                   ),
+                  if ((_preview?.value.duration.inSeconds ?? 0) > 0)
+                    Slider(
+                      value: _previewPos.clamp(
+                        0.0,
+                        _preview!.value.duration.inMilliseconds / 1000.0,
+                      ),
+                      min: 0,
+                      max: _preview!.value.duration.inMilliseconds / 1000.0,
+                      activeColor: ZavColors.accent,
+                      inactiveColor: sub.withValues(alpha: 0.3),
+                      onChanged: _busy
+                          ? null
+                          : (v) => setState(() {
+                                _previewDragging = true;
+                                _previewPos = v;
+                              }),
+                      onChangeEnd: (v) {
+                        _previewDragging = false;
+                        _seekPreview(v);
+                      },
+                    ),
                   const SizedBox(height: 6),
                   Row(
                     children: [
