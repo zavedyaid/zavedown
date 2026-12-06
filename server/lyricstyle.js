@@ -316,11 +316,13 @@ function captionOptions(meta) {
       const item = items.find((x) => x.ext === 'json3') || items.find((x) => x.ext === 'vtt')
         || items.find((x) => /hls_timedtext|manifest\.googlevideo|\.m3u8/.test(x.url)) || items[0];
       if (!item) continue;
-      const key = lang + '|' + item.url.slice(0, 60);
+      const k = captionKind(lang, item.url);
+      const manual = Boolean(fromSubtitles) && !k.machine;
+      // Satu bahasa cukup sekali (json3 + HLS untuk bahasa yang sama = dobel).
+      const key = `${k.base}|${k.translated ? 1 : 0}|${manual ? 1 : 0}`;
       if (seen.has(key)) continue;
       seen.add(key);
-      const k = captionKind(lang, item.url);
-      out.push({ lang, base: k.base, manual: Boolean(fromSubtitles) && !k.machine, translated: k.translated, url: item.url });
+      out.push({ lang, base: k.base, manual, translated: k.translated, url: item.url });
     }
   };
   add(meta.subtitles, true);
