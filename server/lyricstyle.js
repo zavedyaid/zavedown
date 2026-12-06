@@ -651,8 +651,10 @@ async function handle(req, res, url) {
     const dir = path.join(AUDIO_DIR, id);
     try {
       // Metadata dan unduhan jalan bersamaan (dua proses yt-dlp yang tidak
-      // saling butuh), hemat ~4-8 detik per lagu dibanding berurutan.
-      const [meta, file] = await Promise.all([ytInfo(target), downloadAudio(target, dir)]);
+      // saling butuh), hemat ~4-8 detik per lagu dibanding berurutan. Metadata
+      // boleh gagal: audio + lirik tetap lanjut dengan judul dari nama file.
+      const [metaMaybe, file] = await Promise.all([ytInfo(target).catch(() => null), downloadAudio(target, dir)]);
+      const meta = metaMaybe || {};
       const info = await probe(file);
       if (!info || !info.duration) { fs.rmSync(dir, { recursive: true, force: true }); json(res, 422, { error: 'audio tidak bisa dibaca' }); return true; }
       const options = captionOptions(meta);
@@ -670,11 +672,11 @@ async function handle(req, res, url) {
       if (!lines.length && body.transcribe !== false) {
         const total = Number(info.duration) || 0;
         // Jendela transkripsi, bukan seluruh lagu: studio hanya me-render klip
-        // pendek, dan app sendiri mulai dari ~15% durasi. 90 detik dari titik
-        // itu selesai ~27 detik, sedangkan seluruh lagu ~100 detik.
+        // pendek (maks 60 detik) dan app sendiri mulai dari ~15% durasi. 80
+        // detik dari titik itu selesai ~25 detik; seluruh lagu ~100 detik.
         const asked = Number(body.start);
         const winStart = Math.max(0, Math.min(total, asked > 0 ? asked : Math.min(90, Math.round(total * 0.15 * 10) / 10)));
-        const winLen = Math.min(120, Math.max(30, Number(body.duration) > 0 ? Number(body.duration) : 90));
+        const winLen = Math.min(120, Math.max(30, Number(body.duration) > 0 ? Number(body.duration) : 80));
         const cacheFile = path.join(LYRICS_CACHE, `${ytKeyOf(target)}-${winStart}-${winLen}.json`);
         let cached = null;
         try { cached = JSON.parse(fs.readFileSync(cacheFile, 'utf8')); } catch { /* belum ada */ }

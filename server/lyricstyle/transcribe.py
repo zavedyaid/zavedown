@@ -147,6 +147,16 @@ def main():
         print(json.dumps({"error": "audio terlalu pendek"}))
         return 2
     model = WhisperModel(MODEL, device="cpu", compute_type="int8", download_root=CACHE)
+    # Bahasa: deteksi sendiri kalau klien tidak menentukan. Whisper rutin salah
+    # menebak lagu Indonesia sebagai "jw"/"su", dan kalau itu diteruskan hasilnya
+    # jadi halusinasi bahasa Inggris — jadi tebakan regional dipetakan ke "id".
+    if not lang:
+        try:
+            guess, _prob, _rest = model.detect_language(audio[: sr * 30])
+            guess = str(guess or "").lower()
+            lang = "id" if guess in ("jw", "su") else (guess or None)
+        except Exception:  # noqa: BLE001 - deteksi opsional
+            lang = None
     # vad_filter WAJIB mati: silero VAD menganggap suara nyanyi sebagai bukan
     # ucapan, jadi 30 detik lagu menghasilkan 0 baris tanpa error apa pun.
     # `no_speech_threshold` juga jangan dipakai sebagai filter: segmen bernyanyi

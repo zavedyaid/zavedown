@@ -396,7 +396,19 @@ async function renderFrames(opts) {
         }
       } finally {
         ws.close(); proc.kill('SIGKILL');
-        fs.rmSync(profileDir, { recursive: true, force: true });
+        // Chrome masih menulis profilnya saat SIGKILL; rm langsung bisa
+        // ENOTEMPTY dan dulu MEMATIKAN seluruh render (preview Sinema jadi
+        // tiga gambar hitam identik). Tunggu exit lalu bersihkan dengan retry,
+        // dan kegagalan bersih-bersih tidak boleh menggagalkan hasil render.
+        await new Promise((r) => {
+          if (proc.exitCode !== null) return r();
+          const t = setTimeout(r, 3000);
+          if (t.unref) t.unref();
+          proc.once('exit', () => { clearTimeout(t); r(); });
+        });
+        try {
+          fs.rmSync(profileDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+        } catch { /* sisa profil dihapus saat spool dibersihkan */ }
       }
     })());
   }
