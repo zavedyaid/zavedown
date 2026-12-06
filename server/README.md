@@ -16,6 +16,12 @@ belakang nginx. Isinya:
 | `GET /statushd/api/status` | progress + hasil render |
 | `GET /statushd/api/source` / `result` | stream video asli / hasil (Range) |
 | `GET /pinterest/search?q=&kind=` | hasil pencarian Pinterest (`photo`/`video`) sebagai JSON kecil |
+| `GET /lyricstyle/` | Studio Lirik (web): pilih lagu, tempel lirik, pilih style, render |
+| `GET /lyricstyle/api/styles` | katalog 36 style (`palet × layout × efek`) |
+| `POST /lyricstyle/api/audio` | upload audio, body = file (≤32 MB) → `{audio, duration}` |
+| `POST /lyricstyle/api/render` | `{style, lines:[{t,text}], duration, quality, fps, audio}` → `{code}` |
+| `GET /lyricstyle/api/status` / `result` | progres render / MP4 hasil |
+| `GET /lyricstyle/previews/<id>.jpg` | thumbnail still tiap style |
 
 IP per menit. Render paralel 4 worker (360p ±1× realtime, 720p ±3× realtime) dan
 antrean global satu render sekaligus supaya 4 core tidak rebutan.
