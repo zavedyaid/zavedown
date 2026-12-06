@@ -376,7 +376,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   void _openSlideStudio() => Navigator.of(context)
       .push(zavRoute(SlideStudioScreen(history: widget.history)));
 
-  /// Studio Lirik: pilih lagu + lirik, render MP4 di server (36 style).
+  /// Studio Lirik: pilih lagu + lirik, render MP4 di server (90 variant).
   void _openLyricStudio() {
     Navigator.of(context).push(zavRoute(const LyricStudioScreen()));
   }
@@ -644,8 +644,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                           badge: 'LV',
                           title: 'STUDIO LIRIK',
                           subtitle:
-                              'Lagu + lirik jadi video 9:16. 36 style, '
-                              'dirender di server (60 detik ≈ 16-28 detik).',
+                              'Lagu + lirik jadi video 9:16. 90 variant, '
+                              'dirender di server (± 2 menit untuk 60 detik).',
                           onTap: _openLyricStudio,
                           color: const Color(0xFF7A5AF8),
                         ),

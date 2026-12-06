@@ -1,0 +1,231 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:http/http.dart' as http;
+
+import 'http_client.dart';
+
+/// Satu variant (gaya) dari katalog Studio Lirik.
+///
+/// Engine `lytune` memakai [name] + [description]; engine `lite` (style lama)
+/// memakai [palette]/[layout]/[fx] dan tidak mengirim nama.
+class LyricVariant {
+  const LyricVariant({
+    required this.id,
+    this.name = '',
+    this.description = '',
+    this.bestFor = const [],
+    this.palette = '',
+    this.layout = '',
+    this.fx = 'none',
+  });
+
+  final String id;
+  final String name;
+  final String description;
+  final List<String> bestFor;
+
+  /// Terisi hanya untuk engine `lite` (palet x layout x efek).
+  final String palette;
+  final String layout;
+  final String fx;
+
+  bool get isLite => palette.isNotEmpty && layout.isNotEmpty;
+
+  String get label =>
+      isLite ? '$paletteLabel · $layoutLabel' : (name.isEmpty ? id : name);
+
+  String get paletteLabel => switch (palette) {
+    'oled' => 'OLED',
+    'neon' => 'Neon',
+    'cream' => 'Krem',
+    'forest' => 'Hutan',
+    'sunset' => 'Senja',
+    'mono' => 'Mono',
+    _ => palette,
+  };
+
+  String get layoutLabel => switch (layout) {
+    'center' => 'Tengah',
+    'code' => 'Editor',
+    'tag' => 'Judul',
+    _ => layout,
+  };
+
+  factory LyricVariant.fromJson(Map<String, dynamic> j) => LyricVariant(
+    id: j['id']?.toString() ?? '',
+    name: j['name']?.toString() ?? '',
+    description: j['description']?.toString() ?? '',
+    bestFor: [
+      for (final v in (j['best_for'] as List?) ?? const []) v.toString(),
+    ],
+    palette: j['palette']?.toString() ?? '',
+    layout: j['layout']?.toString() ?? '',
+    fx: j['fx']?.toString() ?? 'none',
+  );
+}
+
+/// Tema warna untuk engine `lytune` ([bg]/[accent]/[text] berupa hex).
+class LyricTheme {
+  const LyricTheme({
+    required this.id,
+    required this.name,
+    this.bg = '',
+    this.accent = '',
+    this.text = '',
+  });
+
+  final String id;
+  final String name;
+  final String bg;
+  final String accent;
+  final String text;
+
+  factory LyricTheme.fromJson(Map<String, dynamic> j) => LyricTheme(
+    id: j['id']?.toString() ?? '',
+    name: j['name']?.toString() ?? j['id']?.toString() ?? '',
+    bg: j['bg']?.toString() ?? '',
+    accent: j['accent']?.toString() ?? '',
+    text: j['text']?.toString() ?? '',
+  );
+}
+
+/// Efek gerak untuk engine `lytune`.
+class LyricFx {
+  const LyricFx({required this.id, required this.name});
+
+  final String id;
+  final String name;
+
+  factory LyricFx.fromJson(Map<String, dynamic> j) => LyricFx(
+    id: j['id']?.toString() ?? '',
+    name: j['name']?.toString() ?? j['id']?.toString() ?? '',
+  );
+}
+
+/// Satu engine render beserta pilihan yang didukungnya.
+///
+/// `lytune` membawa [variants] + [themes] + [fx]; `enrai` hanya [variants]
+/// (preset 3D); `lite` hanya [variants] (style lama 36 item).
+class LyricEngine {
+  const LyricEngine({
+    required this.id,
+    required this.label,
+    this.variants = const [],
+    this.themes = const [],
+    this.fx = const [],
+  });
+
+  final String id;
+  final String label;
+  final List<LyricVariant> variants;
+  final List<LyricTheme> themes;
+  final List<LyricFx> fx;
+
+  bool get isLytune => id == 'lytune';
+  bool get isEnrai => id == 'enrai';
+  bool get isLite => id == 'lite';
+
+  factory LyricEngine.fromJson(Map<String, dynamic> j) => LyricEngine(
+    id: j['id']?.toString() ?? '',
+    label: j['label']?.toString() ?? j['id']?.toString() ?? '',
+    variants: _parseList(
+      j['variants'],
+      LyricVariant.fromJson,
+    ).where((v) => v.id.isNotEmpty).toList(),
+    themes: _parseList(
+      j['themes'],
+      LyricTheme.fromJson,
+    ).where((t) => t.id.isNotEmpty).toList(),
+    fx: _parseList(
+      j['fx'],
+      LyricFx.fromJson,
+    ).where((f) => f.id.isNotEmpty).toList(),
+  );
+}
+
+List<T> _parseList<T>(Object? raw, T Function(Map<String, dynamic>) fromJson) {
+  if (raw is! List) return <T>[];
+  final out = <T>[];
+  for (final item in raw) {
+    if (item is Map) out.add(fromJson(item.cast<String, dynamic>()));
+  }
+  return out;
+}
+
+/// Client katalog Studio Lirik (`GET /api/catalog`).
+///
+/// Katalog menentukan engine yang tersedia (Lytune / Enrai 3D / Cepat),
+/// variant, tema, dan efek. Thumbnail diambil dari
+/// `previews/<engine>/<variant>.jpg`.
+class LyricCatalogApi {
+  const LyricCatalogApi({this.base = kLyricStyleApi, this.client});
+
+  final String base;
+
+  /// Boleh diisi client tiruan di test; default memakai [httpClient] global.
+  final http.Client? client;
+
+  String previewUrl(String engine, String variantId) =>
+      '$base/previews/${Uri.encodeComponent(engine)}/${Uri.encodeComponent(variantId)}.jpg';
+
+  Future<List<LyricEngine>> catalog() async {
+    final uri = Uri.parse('$base/api/catalog');
+    final http.Response res;
+    try {
+      res = await (client ?? httpClient)
+          .get(uri)
+          .timeout(const Duration(seconds: 30));
+    } on TimeoutException {
+      throw HttpError('Katalog timeout — coba lagi.');
+    } on HttpError {
+      rethrow;
+    } catch (e) {
+      throw HttpError(
+        'Gagal memuat katalog: ${e.toString().split(':').last.trim()}',
+      );
+    }
+
+    final body = utf8.decode(res.bodyBytes, allowMalformed: true);
+    if (res.statusCode != 200) {
+      throw HttpError(
+        _errorOf(body) ?? 'Katalog gagal dimuat (${res.statusCode})',
+        res.statusCode,
+      );
+    }
+
+    Object? decoded;
+    try {
+      decoded = jsonDecode(body);
+    } on FormatException {
+      throw HttpError('Katalog dari server bukan JSON yang valid');
+    }
+    if (decoded is! Map<String, dynamic>) {
+      throw HttpError('Format katalog tidak dikenali');
+    }
+    final raw = decoded['engines'];
+    if (raw is! List) throw HttpError('Katalog tidak memuat daftar engine');
+
+    final engines = <LyricEngine>[];
+    try {
+      for (final item in raw) {
+        if (item is Map) {
+          engines.add(LyricEngine.fromJson(item.cast<String, dynamic>()));
+        }
+      }
+    } catch (_) {
+      throw HttpError('Katalog rusak: data engine tidak valid');
+    }
+    engines.removeWhere((e) => e.id.isEmpty);
+    if (engines.isEmpty) throw HttpError('Katalog engine kosong');
+    return engines;
+  }
+
+  static String? _errorOf(String body) {
+    try {
+      final json = jsonDecode(body);
+      if (json is Map && json['error'] != null) return json['error'].toString();
+    } catch (_) {}
+    return null;
+  }
+}

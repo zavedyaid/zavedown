@@ -63,7 +63,7 @@ class PromoSlide {
       id: 'lirik',
       tag: 'BARU',
       title: 'STUDIO LIRIK',
-      body: 'Lagu + lirik jadi video 9:16. 36 style, render di server dalam hitungan detik.',
+      body: 'Lagu + lirik jadi video 9:16. 90 variant x 30 tema x 8 efek, render di server.',
       cta: 'Bikin video',
       url: 'https://zavedown.zavedya.id/lyricstyle/',
       color: '#7A5AF8',

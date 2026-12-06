@@ -83,9 +83,14 @@ class LyricJob {
 /// bertimestamp) -> polling status -> unduh MP4. Render jalan di server, jadi
 /// HP tidak perlu decode/encode apa pun.
 class LyricStyleApi {
-  const LyricStyleApi({this.base = kLyricStyleApi});
+  const LyricStyleApi({this.base = kLyricStyleApi, this.client});
 
   final String base;
+
+  /// Boleh diisi client tiruan di test; default memakai [httpClient] global.
+  final http.Client? client;
+
+  http.Client get _client => client ?? httpClient;
 
   String previewUrl(String styleId) => '$base/previews/$styleId.jpg';
 
@@ -103,7 +108,7 @@ class LyricStyleApi {
     req.headers['Content-Type'] = _mimeOf(file.path);
 
     try {
-      final res = await httpClient.send(req).timeout(const Duration(minutes: 3));
+      final res = await _client.send(req).timeout(const Duration(minutes: 3));
       final body = await res.stream.bytesToString().timeout(const Duration(seconds: 60));
       if (res.statusCode != 200) {
         throw HttpError(_errorOf(body) ?? 'Upload audio gagal (${res.statusCode})', res.statusCode);
@@ -115,7 +120,12 @@ class LyricStyleApi {
   }
 
   Future<LyricJob> render({
-    required String style,
+    String? style,
+    String? engine,
+    String? variant,
+    String? theme,
+    String? fx,
+    String artist = 'ZaveDyaID',
     required List<MapEntry<double, String>> lines,
     required double duration,
     String? audio,
@@ -123,16 +133,26 @@ class LyricStyleApi {
     int fps = 30,
     String title = 'lirik',
   }) async {
+    final chosen = variant ?? style;
+    if (chosen == null || chosen.isEmpty) throw HttpError('Pilih gaya render dulu');
     final json = await _json(
       '$base/api/render',
       method: 'POST',
       body: jsonEncode({
-        'style': style,
+        ...(engine == null || engine.isEmpty
+            ? <String, dynamic>{'style': chosen}
+            : <String, dynamic>{
+                'engine': engine,
+                'variant': chosen,
+                if (theme != null && theme.isNotEmpty) 'theme': theme,
+                if (fx != null && fx.isNotEmpty) 'fx': fx,
+              }),
+        'artist': artist,
         'quality': quality,
         'fps': fps,
         'duration': duration,
         'title': title,
-        if (audio != null) 'audio': audio,
+        'audio': ?audio,
         'lines': [
           for (final e in lines) {'t': e.key, 'text': e.value},
         ],
@@ -153,8 +173,8 @@ class LyricStyleApi {
   Future<Map<String, dynamic>?> _json(String url, {String method = 'GET', String? body}) async {
     final uri = Uri.parse(url);
     final res = await (method == 'POST'
-            ? httpClient.post(uri, headers: {'Content-Type': 'application/json'}, body: body)
-            : httpClient.get(uri))
+            ? _client.post(uri, headers: {'Content-Type': 'application/json'}, body: body)
+            : _client.get(uri))
         .timeout(const Duration(seconds: 45));
     final text = utf8.decode(res.bodyBytes);
     if (res.statusCode != 200 && res.statusCode != 202) {
