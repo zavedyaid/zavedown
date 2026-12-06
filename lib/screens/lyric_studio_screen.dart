@@ -223,6 +223,12 @@ class _LyricStudioScreenState extends State<LyricStudioScreen> {
         if (track.lines.isNotEmpty) {
           _lyrics.text = formatLrc(track.lines);
         }
+        // Lagu panjang: mulai dari bagian yang biasanya sudah ada vokalnya.
+        if (_clipStart == 0 && track.duration > 60) {
+          final guess = (track.duration * 0.15).clamp(0.0, 90.0).round();
+          _clipStart = guess.toDouble();
+          _startCtl.text = guess.toString();
+        }
         if (_title.text.trim().isEmpty || _title.text == 'lirik') {
           final t = track.title.trim();
           if (t.isNotEmpty) {
