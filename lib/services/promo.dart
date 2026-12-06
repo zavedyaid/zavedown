@@ -60,6 +60,16 @@ class PromoSlide {
   /// Harus mencerminkan `server/promo.json` saat rilis.
   static const fallback = <PromoSlide>[
     PromoSlide(
+      id: 'lirik',
+      tag: 'BARU',
+      title: 'STUDIO LIRIK',
+      body: 'Lagu + lirik jadi video 9:16. 36 style, render di server dalam hitungan detik.',
+      cta: 'Bikin video',
+      url: 'https://zavedown.zavedya.id/lyricstyle/',
+      color: '#7A5AF8',
+      icon: 'music',
+    ),
+    PromoSlide(
       id: 'api',
       tag: 'API',
       title: 'ZAVEDYA API',

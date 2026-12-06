@@ -31,6 +31,12 @@ const kStatusHdBot = String.fromEnvironment(
   defaultValue: '84899084251',
 );
 
+/// Studio Lirik: katalog style + render video lirik (server/lyricstyle.js).
+const kLyricStyleApi = String.fromEnvironment(
+  'LYRIC_STYLE_API',
+  defaultValue: 'https://zavedown.zavedya.id/lyricstyle',
+);
+
 /// Situs + mirror ZaveDown (server/ di port 3500). Dipakai untuk cek update dan
 /// cadangan pencarian: halaman redux Pinterest (~1,4 MB) dipangkas di server
 /// jadi JSON kecil, karena di jaringan seluler request 1,4 MB sering timeout

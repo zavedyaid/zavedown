@@ -45,16 +45,25 @@ function readBody(req, limit = 256 * 1024) {
   });
 }
 function probe(file) {
+  // ffprobe menebak durasi MP3 dari ukuran file walau headernya rusak, jadi
+  // durasi saja tidak cukup: coba decode 2 detik dan pastikan ffmpeg tidak
+  // mengeluh. File sampah (bukan audio) langsung gagal di sini.
   return new Promise((resolve) => {
-    const p = spawn(FFPROBE, ['-v', 'error', '-show_entries', 'format=duration', '-show_entries', 'stream=codec_type', '-of', 'json', file]);
-    let s = ''; p.stdout.on('data', (d) => (s += d));
-    p.on('close', () => {
-      try {
-        const j = JSON.parse(s);
-        const dur = Number(j.format && j.format.duration) || 0;
-        const streams = (j.streams || []).map((x) => x.codec_type);
-        resolve({ duration: dur, hasAudio: streams.includes('audio') });
-      } catch { resolve(null); }
+    const dec = spawn(FFMPEG, ['-v', 'error', '-i', file, '-t', '2', '-vn', '-f', 'null', '-']);
+    let derr = '';
+    dec.stderr.on('data', (d) => (derr += d));
+    dec.on('close', (code) => {
+      if (code !== 0 || derr.trim()) { resolve(null); return; }
+      const p = spawn(FFPROBE, ['-v', 'error', '-show_entries', 'format=duration', '-show_entries', 'stream=codec_type', '-of', 'json', file]);
+      let s = ''; p.stdout.on('data', (d) => (s += d));
+      p.on('close', () => {
+        try {
+          const j = JSON.parse(s);
+          const dur = Number(j.format && j.format.duration) || 0;
+          const streams = (j.streams || []).map((x) => x.codec_type);
+          resolve({ duration: dur, hasAudio: streams.includes('audio') });
+        } catch { resolve(null); }
+      });
     });
   });
 }
@@ -98,11 +107,35 @@ sys.exit(rc)`;
 }
 
 async function handle(req, res, url) {
-  if (!url.pathname.startsWith('/lyricstyle/')) return false;
+  if (url.pathname !== '/lyricstyle' && !url.pathname.startsWith('/lyricstyle/')) return false;
   const p = url.pathname.replace(/\/+$/, '');
   if (req.method === 'OPTIONS') { res.writeHead(204, { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Content-Type' }).end(); return true; }
 
+  // Halaman studio versi web (promo dari app mengarah ke sini).
+  if ((p === '/lyricstyle' || p === '/lyricstyle/index.html') && (req.method === 'GET' || req.method === 'HEAD')) {
+    const page = path.join(__dirname, 'public', 'lyricstyle.html');
+    if (!fs.existsSync(page)) { res.writeHead(404).end('halaman belum ada'); return true; }
+    const html = fs.readFileSync(page);
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Content-Length': html.length, 'Cache-Control': 'public, max-age=300' });
+    if (req.method === 'HEAD') return res.end(), true;
+    res.end(html);
+    return true;
+  }
+
   if (p === '/lyricstyle/api/styles' && req.method === 'GET') { json(res, 200, { styles: await listStyles() }); return true; }
+
+  // Thumbnail still per style — dipakai grid pemilih style di app.
+  if (p.startsWith('/lyricstyle/previews/') && (req.method === 'GET' || req.method === 'HEAD')) {
+    const name = decodeURIComponent(p.slice('/lyricstyle/previews/'.length));
+    if (!/^[a-z0-9-]+\.jpg$/.test(name)) { json(res, 400, { error: 'nama tidak valid' }); return true; }
+    const file = path.join(DIR, 'previews', name);
+    if (!fs.existsSync(file)) { json(res, 404, { error: 'tidak ada' }); return true; }
+    const size = fs.statSync(file).size;
+    res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Content-Length': size, 'Cache-Control': 'public, max-age=86400', 'Access-Control-Allow-Origin': '*' });
+    if (req.method === 'HEAD') return res.end(), true;
+    fs.createReadStream(file).pipe(res);
+    return true;
+  }
 
   if (p === '/lyricstyle/api/audio' && req.method === 'POST') {
     const declared = Number(req.headers['content-length'] || 0);

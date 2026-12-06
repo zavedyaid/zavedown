@@ -35,6 +35,19 @@ class VideoPicker {
     );
   }
 
+  /// Audio dari penyimpanan (mp3/m4a/wav/flac) untuk Studio Lirik.
+  Future<PickedVideo?> pickAudio() async {
+    final result = await _channel.invokeMapMethod<String, dynamic>('pickAudio');
+    if (result == null) return null;
+    final path = result['path']?.toString();
+    if (path == null || path.isEmpty) return null;
+    return PickedVideo(
+      path: path,
+      name: result['name']?.toString() ?? 'audio.mp3',
+      size: (result['size'] as num?)?.toInt() ?? 0,
+    );
+  }
+
   /// Foto dari galeri (dipakai poster Auralys & HD foto).
   Future<PickedVideo?> pickImage() async {
     final result = await _channel.invokeMapMethod<String, dynamic>('pickImage');

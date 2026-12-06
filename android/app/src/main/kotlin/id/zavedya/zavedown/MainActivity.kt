@@ -126,6 +126,8 @@ class MainActivity : FlutterActivity() {
                     pickVideo(result)
                 } else if (call.method == "pickImage") {
                     pickImage(result)
+                } else if (call.method == "pickAudio") {
+                    pickAudio(result)
                 } else if (call.method == "cutout") {
                     cutout(call.argument<String>("path"), result)
                 } else {
@@ -393,6 +395,9 @@ class MainActivity : FlutterActivity() {
     private fun pickVideo(result: MethodChannel.Result) = pickMedia("video/*", "video.mp4", "Pilih video", result)
 
     private fun pickImage(result: MethodChannel.Result) = pickMedia("image/*", "image.jpg", "Pilih foto", result)
+
+    /** Lagu untuk Studio Lirik (mp3/m4a/wav/flac/ogg). */
+    private fun pickAudio(result: MethodChannel.Result) = pickMedia("audio/*", "audio.mp3", "Pilih audio", result)
 
     private fun pickMedia(
         mime: String,

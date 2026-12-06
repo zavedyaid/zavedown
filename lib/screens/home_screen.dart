@@ -30,6 +30,7 @@ import 'bulk_rename_screen.dart';
 import 'compressor_screen.dart';
 import 'converter_screen.dart';
 import 'gallery_cleaner_screen.dart';
+import 'lyric_studio_screen.dart';
 import 'gallery_screen.dart';
 import 'gif_screen.dart';
 import 'hd_screen.dart';
@@ -375,6 +376,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   void _openSlideStudio() => Navigator.of(context)
       .push(zavRoute(SlideStudioScreen(history: widget.history)));
 
+  /// Studio Lirik: pilih lagu + lirik, render MP4 di server (36 style).
+  void _openLyricStudio() {
+    Navigator.of(context).push(zavRoute(const LyricStudioScreen()));
+  }
+
   void _openCleaner() => Navigator.of(context)
       .push(zavRoute(GalleryCleanerScreen(history: widget.history)));
 
@@ -632,6 +638,17 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         _libraryStats(dark),
                         const SizedBox(height: 18),
                         _statusHdCard(dark),
+                        const SizedBox(height: 10),
+                        _toolCard(
+                          dark,
+                          badge: 'LV',
+                          title: 'STUDIO LIRIK',
+                          subtitle:
+                              'Lagu + lirik jadi video 9:16. 36 style, '
+                              'dirender di server (60 detik ≈ 16-28 detik).',
+                          onTap: _openLyricStudio,
+                          color: const Color(0xFF7A5AF8),
+                        ),
                         const SizedBox(height: 10),
                         _toolCard(
                           dark,
