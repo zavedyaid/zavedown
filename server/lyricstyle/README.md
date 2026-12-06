@@ -1,7 +1,15 @@
 # Studio Lirik (lyricstyle)
 
-Mesin video lirik ZaveDown: 36 style (6 palet x 3 layout x 2 efek), dirender
-PIL + ffmpeg di server ini, tanpa browser headless.
+Mesin video lirik ZaveDown dengan **tiga engine**:
+
+| Engine | Isi | Renderer |
+|---|---|---|
+| `lytune` | **90 variant** tulis-kode × **30 tema** × **8 efek kamera** (2.160 kombinasi, 720 kombinasi tanpa efek) | Chrome headless (`studio.mjs`) |
+| `enrai` | 3 preset monitor 3D kinetic typography (lyricsenrai) | Chrome headless, WebGL |
+| `lite` | 36 style ringan (6 palet × 3 layout × 2 efek) | PIL + ffmpeg, tanpa browser |
+
+Style `lytune` berasal dari [josskixg/lytune], `enrai` dari [enraidev/lyricsenrai]
+(dua-duanya MIT, lisensi ikut disalin di `engines/*/LICENSE`).
 
 ## Kenapa cepat
 
@@ -20,11 +28,16 @@ Jauh di bawah target 15-30 menit. Batas keras durasi 120 detik.
 
 ## Endpoint
 
-- `GET  /lyricstyle/api/styles` -> `{styles:[{id,palette,layout,fx}]}`
+- `GET  /lyricstyle/api/catalog` -> `{engines:[{id,label,variants[],themes[],fx[]}]}`
+  (`lytune` 90 variant + 30 tema + 8 fx, `enrai` 3 preset, `lite` 36 style)
+- `GET  /lyricstyle/api/styles` -> katalog `lite` versi lama `{styles:[{id,palette,layout,fx}]}`
+- `POST /lyricstyle/api/audio` -> upload lagu, body = file (<=32 MB) -> `{audio,duration}`
 - `POST /lyricstyle/api/render` -> `{code,status,result}` (202, langsung balik)
-  body: `{style, quality:"720"|"1080", fps:30|60, duration, title, lines:[{t,text}]}`
+  body: `{engine,variant,theme?,fx?,quality:"720"|"1080",fps:30|60,duration,title,audio?,lines:[{t,text}]}`
+  (tanpa `engine` = render `lite` gaya lama lewat `style`)
 - `GET  /lyricstyle/api/status?code=` -> `{state:queued|rendering|done|error,seconds}`
 - `GET  /lyricstyle/api/result?code=` -> MP4 (Content-Disposition attachment)
+- `GET  /lyricstyle/previews/<engine>/<variant>.jpg?theme=` -> thumbnail still tiap variant/style
 
 Render jalan di background; app polling status. Hasil disimpan 2 jam di
 `server/.spool/lyricstyle/<KODE>/out.mp4` lalu dibersihkan otomatis.
