@@ -69,6 +69,17 @@
   a { color:var(--accent); }
   .hint { font-size:10px; color:var(--muted); margin-top:6px; }
   input[type=range] { width:100%; margin-top:8px; }
+  audio { width:100%; margin-top:6px; }
+  .res { display:flex; gap:8px; align-items:center; padding:8px 0; border-bottom:1px dashed rgba(0,0,0,.25); cursor:pointer; }
+  .res img { width:64px; height:36px; object-fit:cover; border:2px solid var(--ink); flex:0 0 auto; }
+  .res b { font-size:11px; display:block; line-height:1.35; }
+  .res span { font-size:9.5px; color:var(--muted); }
+  .res.sel b { color:var(--accent); }
+  .segline { display:flex; align-items:center; gap:8px; margin-top:10px; font-size:10px; color:var(--muted); }
+  .segline .track { position:relative; flex:1; height:10px; border:2px solid var(--ink); background:var(--paper); }
+  .segline .track i { position:absolute; top:0; bottom:0; background:var(--accent); opacity:.45; }
+  .segline .track b { position:absolute; top:-4px; bottom:-4px; width:3px; background:var(--ink); }
+  .lyricnow { margin-top:10px; padding:10px; border:2px dashed var(--ink); background:var(--paper); font-size:12px; min-height:20px; }
 </style>
 </head>
 <body>
@@ -95,7 +106,11 @@
     </div>
 
     <div id="srcYt" style="display:none">
-      <label>LINK YOUTUBE (lagu + liriknya diambil otomatis)</label>
+      <label>CARI LAGU DI YOUTUBE (judul / penyanyi — mis. "sempurna")</label>
+      <input id="q" type="text" placeholder="sempurna" autocomplete="off">
+      <button id="qGo" class="ghost">CARI LAGU</button>
+      <div id="qList"></div>
+      <label style="margin-top:14px">ATAU TEMPEL LINK YOUTUBE LANGSUNG</label>
       <input id="ytUrl" type="text" placeholder="https://youtu.be/...">
       <button id="ytGo" class="ghost">AMBIL LAGU + LIRIK</button>
       <div id="ytInfo" class="sub" style="margin-top:6px"></div>
@@ -111,21 +126,44 @@
   </div>
 
   <div class="card">
-    <h2>2 · LIRIK &amp; DURASI</h2>
+    <h2>2 · LIRIK, PREVIEW &amp; SEGMEN</h2>
     <label>LRC BERTIMESTAMP ATAU LIRIK POLOS (dibagi rata sepanjang lagu)</label>
     <textarea id="lyrics" placeholder="[00:12.40] Baris pertama&#10;[00:16.10] Baris kedua&#10;&#10;atau tempel lirik polos tanpa timestamp."></textarea>
+
+    <div id="playCard" style="display:none;margin-top:12px">
+      <label>PREVIEW LAGU — putar lagunya, lalu tandai awal &amp; akhir dari posisi lagu</label>
+      <audio id="play" controls playsinline preload="metadata"></audio>
+      <div class="row" style="margin-top:8px">
+        <button id="markStart" class="ghost" style="margin-top:0">AWAL DI SINI</button>
+        <button id="markEnd" class="ghost" style="margin-top:0">AKHIR DI SINI</button>
+      </div>
+      <div class="segline">
+        <span id="segA">0:00</span>
+        <div class="track"><i id="segFill"></i><b id="segPlay"></b></div>
+        <span id="segB">0:30</span>
+      </div>
+      <div class="lyricnow" id="nowLirik">—</div>
+    </div>
+
     <div class="row">
       <div>
-        <label>MULAI DARI DETIK</label>
+        <label>MULAI (DETIK LAGU)</label>
         <input id="start" type="number" min="0" step="0.1" value="0">
       </div>
       <div>
-        <label>DURASI VIDEO (10-60 detik)</label>
-        <input id="dur" type="number" min="10" max="60" step="1" value="30">
+        <label>AKHIR (DETIK LAGU)</label>
+        <input id="end" type="number" min="0" step="0.1" value="30">
       </div>
     </div>
-    <input id="durRange" type="range" min="10" max="60" step="1" value="30">
+    <input id="startRange" type="range" min="0" max="300" step="0.5" value="0">
+    <input id="endRange" type="range" min="0" max="300" step="0.5" value="30">
     <div class="hint" id="segInfo">Lirik yang masuk segmen ini: -</div>
+
+    <label>OPENING — TEKS PEMBUKA (opsional)</label>
+    <input id="intro" type="text" placeholder="mis. SEMPURNA · Andra and The Backbone">
+    <label>ENDING — TEKS PENUTUP (opsional)</label>
+    <input id="outro" type="text" placeholder="mis. ZaveDown · ikuti untuk lirik lainnya">
+
     <label>JUDUL / NAMA FILE</label>
     <input id="title" type="text" value="lirik">
     <div class="row">
@@ -286,15 +324,95 @@ function linesToText(list) {
   }).join('\n');
 }
 
-function refreshSegmentInfo() {
-  const start = Number($('start').value) || 0;
-  const dur = Number($('dur').value) || 30;
-  const inWin = lines.filter((l) => l.t >= start && l.t <= start + dur);
-  const text = inWin.length
-    ? 'Lirik yang masuk segmen ini: ' + inWin.length + ' baris (mulai ' + fmt(start) + ' → ' + fmt(start + dur) + ')'
-    : (lines.length ? 'Tidak ada baris di segmen ini — geser "mulai" atau perbesar durasi.' : 'Lirik yang masuk segmen ini: -');
-  $('segInfo').textContent = text;
+// ── segmen: awal & akhir lagu ─────────────────────────────────────────────
+const MIN_SEG = 10;
+const MAX_SEG = 60;
+const player = $('play');
+
+function segFromInputs() {
+  const scale = audioDur || 300;
+  let start = Math.max(0, Number($('start').value) || 0);
+  let end = Number($('end').value) || 0;
+  if (!end) end = start + 30;
+  if (audioDur) { start = Math.min(start, Math.max(0, audioDur - MIN_SEG)); end = Math.min(end, audioDur); }
+  if (end - start < MIN_SEG) end = start + MIN_SEG;
+  if (end - start > MAX_SEG) end = start + MAX_SEG;
+  return { start, end, scale };
 }
+
+function syncSegment(which) {
+  const { start, end, scale } = segFromInputs();
+  $('start').value = String(Math.round(start * 10) / 10);
+  $('end').value = String(Math.round(end * 10) / 10);
+  $('startRange').max = String(Math.round(scale));
+  $('endRange').max = String(Math.round(scale));
+  $('startRange').value = String(start);
+  $('endRange').value = String(end);
+  refreshSegmentInfo();
+  drawBar();
+}
+
+function refreshSegmentInfo() {
+  const { start, end } = segFromInputs();
+  const inWin = lines.filter((l) => l.t >= start && l.t <= end);
+  const dur = Math.round((end - start) * 10) / 10;
+  $('segInfo').textContent = lines.length
+    ? (inWin.length
+      ? 'Segmen ' + fmt(start) + ' → ' + fmt(end) + ' (' + dur + ' detik) · ' + inWin.length + ' baris lirik masuk'
+      : 'Tidak ada baris di segmen ini — geser awal/akhir ke bagian yang ada liriknya.')
+    : 'Segmen ' + fmt(start) + ' → ' + fmt(end) + ' (' + dur + ' detik)';
+  $('segA').textContent = fmt(start);
+  $('segB').textContent = fmt(end);
+  if (which === undefined) drawBar();
+}
+
+function drawBar() {
+  if (!audioDur) return;
+  const { start, end, scale } = segFromInputs();
+  $('segFill').style.left = (start / scale * 100) + '%';
+  $('segFill').style.width = ((end - start) / scale * 100) + '%';
+  $('segPlay').style.left = Math.min(100, ((player.currentTime || 0) / scale * 100)) + '%';
+}
+
+function currentLirik(t) {
+  let hit = null;
+  for (const l of lines) { if (l.t <= t + 0.05) hit = l; else break; }
+  return hit ? hit.text : (lines.length ? '♪ ' + fmt(t) + ' — belum masuk lirik' : '—');
+}
+
+function attachPlayer(id) {
+  $('playCard').style.display = 'block';
+  player.src = API + '/api/audio?id=' + encodeURIComponent(id) + '&t=' + Date.now();
+  $('startRange').max = String(Math.round(audioDur || 300));
+  $('endRange').max = String(Math.round(audioDur || 300));
+  syncSegment();
+}
+
+player.ontimeupdate = () => {
+  $('nowLirik').textContent = currentLirik(player.currentTime || 0);
+  drawBar();
+};
+player.onloadedmetadata = drawBar;
+
+$('markStart').onclick = () => {
+  $('start').value = String(Math.round((player.currentTime || 0) * 10) / 10);
+  const s = Number($('start').value);
+  if (Number($('end').value) < s + MIN_SEG) $('end').value = String(s + MIN_SEG);
+  syncSegment();
+  $('nowLirik').textContent = 'Awal segmen: ' + fmt(s);
+};
+$('markEnd').onclick = () => {
+  $('end').value = String(Math.round((player.currentTime || 0) * 10) / 10);
+  const e = Number($('end').value);
+  if (e < Number($('start').value) + MIN_SEG) $('start').value = String(Math.max(0, e - MIN_SEG));
+  syncSegment();
+  $('nowLirik').textContent = 'Akhir segmen: ' + fmt(e);
+};
+$('startRange').oninput = () => { $('start').value = $('startRange').value; syncSegment(); };
+$('endRange').oninput = () => { $('end').value = $('endRange').value; syncSegment(); };
+$('start').onchange = () => syncSegment();
+$('end').onchange = () => syncSegment();
+
 
 function syncLinesFromTextarea() {
   lines = parseLyrics($('lyrics').value, audioDur);
@@ -490,7 +608,12 @@ async function poll(code) {
       return;
     }
     if (st.state === 'error') throw new Error(st.error || 'Render gagal di server');
-    setStatus('Dirender di server… ' + Math.round(55 + Math.min(i, 40)) + '%', .55 + Math.min(i, 40) / 200);
+    if (typeof st.progress === 'number') {
+      const done = Math.round(st.progress * 100);
+      setStatus('Dirender di server… ' + done + '%', .55 + st.progress * 0.45);
+    } else {
+      setStatus('Dirender di server… ' + Math.min(i, 40) + 's', .55 + Math.min(i, 40) / 200);
+    }
     await new Promise((r) => setTimeout(r, 1000));
   }
   throw new Error('Render kelamaan — coba durasi lebih pendek.');

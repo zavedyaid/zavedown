@@ -44,7 +44,8 @@ Jauh di bawah target 15-30 menit. Batas keras durasi 120 detik.
   `start` = detik awal lagu, `duration` = panjang video (app: 10-60 detik); server
   menggeser lirik ke jendela itu dan memotong audionya.
   (tanpa `engine` = render `cepat` gaya lama lewat `style`)
-- `GET  /lyricstyle/api/status?code=` -> `{state:queued|rendering|done|error,seconds}`
+- `GET  /lyricstyle/api/status?code=` -> `{state:queued|rendering|done|error,elapsed,seconds,progress}`
+  (`progress` 0..1 dihitung dari jumlah frame yang sudah ditulis; `null` untuk engine `cepat`)
 - `GET  /lyricstyle/api/result?code=` -> MP4 (Content-Disposition attachment)
 - `GET  /lyricstyle/previews/<engine>/<variant>.jpg?theme=` -> thumbnail still tiap variant/style
 

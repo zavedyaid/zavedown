@@ -23,7 +23,7 @@ belakang nginx. Isinya:
 | `POST /lyricstyle/api/youtube` | `{url}` → unduh audio + caption/lirik YouTube → `{audio,title,duration,lines}` |
 | `POST /lyricstyle/api/transcribe` | `{audio,start,duration}` → lirik hasil faster-whisper `{lines}` |
 | `POST /lyricstyle/api/render` | `{engine, variant, theme, fx, lines:[{t,text}], start, duration, quality, fps, audio}` → `{code}` (fps 30/60/120) |
-| `GET /lyricstyle/api/status` / `result` | progres render / MP4 hasil |
+| `GET /lyricstyle/api/status` / `result` | progres render (`progress` 0..1 dari jumlah frame) / MP4 hasil |
 | `GET /lyricstyle/previews/<engine>/<variant>.jpg?theme=` | thumbnail still tiap variant/style |
 
 IP per menit. Render paralel 4 worker (360p ±1× realtime, 720p ±3× realtime) dan

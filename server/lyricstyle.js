@@ -29,10 +29,13 @@ const FFMPEG_DIR = path.dirname(FFMPEG);
 const MAX_DUR = { kode: 120, sinema: 10, cepat: 120 };
 const MAX_AUDIO = 32 * 1024 * 1024;
 const KEEP_MS = 2 * 60 * 60 * 1000;
+const SEARCH_TTL = 10 * 60 * 1000;
+const searchCache = new Map();   // "8:sempurna" -> {at, items[]}
 const jobs = new Map();
 
 // Nama engine yang tampil di app. Id lama dipertahankan sebagai alias.
 const ENGINE_ALIAS = { lytune: 'kode', enrai: 'sinema', lite: 'cepat' };
+const engineIsLite = (e) => e === 'cepat' || e === 'lite';
 function canonEngine(x) {
   const k = String(x || '').toLowerCase();
   if (ENGINE_ALIAS[k]) return ENGINE_ALIAS[k];
@@ -390,6 +393,22 @@ function startStudio(job) {
   p.on('close', (code) => finishJob(job, code, outPath, err));
 }
 
+// Persen render: engine studio menulis frame satu per satu ke spool/<id>/frames,
+// jadi jumlah filenya = progres nyata. Engine `cepat` menulis langsung ke pipe
+// ffmpeg (tanpa file), jadi tidak ada angka akurat -> null.
+function jobProgress(job) {
+  if (job.state === 'done') return 1;
+  if (job.state !== 'rendering') return 0;
+  if (engineIsLite(job.engine)) return null;
+  try {
+    const total = Math.max(1, Math.round(job.duration * job.fps));
+    const files = fs.readdirSync(path.join(SPOOL, job.id, 'frames')).length;
+    return Math.min(0.99, Math.round((files / total) * 100) / 100);
+  } catch {
+    return null;
+  }
+}
+
 function finishJob(job, code, outPath, err) {
   job.finishedAt = Date.now();
   if (code === 0 && fs.existsSync(outPath)) { job.state = 'done'; job.file = outPath; }
@@ -475,8 +494,61 @@ async function handle(req, res, url) {
     const file = audioOf(url.searchParams.get('id') || '');
     if (!file) { json(res, 404, { error: 'tidak ada' }); return true; }
     const size = fs.statSync(file).size;
-    res.writeHead(200, { 'Content-Type': 'audio/mpeg', 'Content-Length': size, 'Accept-Ranges': 'none', 'Access-Control-Allow-Origin': '*' });
+    const ext = path.extname(file).slice(1).toLowerCase();
+    const type = ext === 'm4a' || ext === 'mp4' ? 'audio/mp4'
+      : ext === 'wav' ? 'audio/wav' : ext === 'ogg' ? 'audio/ogg' : ext === 'flac' ? 'audio/flac' : 'audio/mpeg';
+    // Range wajib: tanpa ini <audio>/ExoPlayer tidak bisa di-seek, jadi
+    // preview lagu (geser awal/akhir) mati di tengah jalan.
+    const range = String(req.headers.range || '');
+    const m = /^bytes=(\d*)-(\d*)$/.exec(range);
+    if (m && size > 0) {
+      let from = m[1] === '' ? null : Number(m[1]);
+      let to = m[2] === '' ? null : Number(m[2]);
+      if (from === null && to === null) { json(res, 416, { error: 'range tidak valid' }); return true; }
+      if (from === null) { from = Math.max(0, size - to); to = size - 1; }  // bytes=-500 = ekor
+      if (to === null || to >= size) to = size - 1;
+      if (from > to || from >= size) {
+        res.writeHead(416, { 'Content-Range': `bytes */${size}` });
+        res.end();
+        return true;
+      }
+      res.writeHead(206, {
+        'Content-Type': type, 'Content-Length': to - from + 1, 'Accept-Ranges': 'bytes',
+        'Content-Range': `bytes ${from}-${to}/${size}`, 'Access-Control-Allow-Origin': '*',
+      });
+      fs.createReadStream(file, { start: from, end: to }).pipe(res);
+      return true;
+    }
+    res.writeHead(200, { 'Content-Type': type, 'Content-Length': size, 'Accept-Ranges': 'bytes', 'Access-Control-Allow-Origin': '*' });
     fs.createReadStream(file).pipe(res);
+    return true;
+  }
+
+  // cari lagu di YouTube (judul bebas, mis. "sempurna") -> hasil ringkas
+  if (p === '/lyricstyle/api/search' && req.method === 'GET') {
+    const q = String(url.searchParams.get('q') || '').trim().slice(0, 80);
+    const limit = Math.max(1, Math.min(12, Number(url.searchParams.get('limit')) || 8));
+    if (q.length < 2) { json(res, 400, { error: 'kata kunci minimal 2 huruf' }); return true; }
+    const key = limit + ':' + q.toLowerCase();
+    const hit = searchCache.get(key);
+    if (hit && Date.now() - hit.at < SEARCH_TTL) { json(res, 200, { query: q, results: hit.items, cached: true }); return true; }
+    const r = await run(YTDLP, ['-J', '--flat-playlist', '--no-warnings', '--skip-download', `ytsearch${limit}:${q}`], { timeout: 90000 });
+    if (r.code !== 0) { json(res, 422, { error: 'pencarian gagal: ' + (r.err || 'yt-dlp exit ' + r.code).replace(/\s+/g, ' ').slice(-120) }); return true; }
+    let items = [];
+    try {
+      const j = JSON.parse(r.out);
+      items = (j.entries || []).filter((e) => e && e.id).map((e) => ({
+        id: e.id,
+        url: 'https://www.youtube.com/watch?v=' + e.id,
+        title: String(e.title || '').slice(0, 120),
+        channel: String(e.channel || e.uploader || '').slice(0, 60),
+        duration: Number(e.duration) || 0,
+        thumb: ((e.thumbnails || []).slice(-1)[0] || {}).url || `https://i.ytimg.com/vi/${e.id}/mqdefault.jpg`,
+      }));
+    } catch { json(res, 422, { error: 'hasil pencarian tidak valid' }); return true; }
+    if (searchCache.size > 200) searchCache.clear();
+    searchCache.set(key, { at: Date.now(), items });
+    json(res, 200, { query: q, results: items });
     return true;
   }
 
@@ -584,7 +656,10 @@ async function handle(req, res, url) {
     if (!rawLines.length) { json(res, 400, { error: 'lines kosong' }); return true; }
     // "start" = detik awal lagu yang dipakai; "duration" = panjang video (10-60 detik di app).
     const start = Math.max(0, Math.min(3600, Number(body.start) || 0));
-    const asked = Number(body.duration) || 0;
+    let asked = Number(body.duration) || 0;
+    // alternatif: klien kirim `end` (detik akhir lagu) bukan durasi
+    const end = Number(body.end) || 0;
+    if (end > start) asked = end - start;
     const maxDur = MAX_DUR[engine] || 120;
 
     let theme = null, fx = 'none', preset = null;
@@ -601,7 +676,12 @@ async function handle(req, res, url) {
 
     const span = asked > 0 ? asked : (rawLines[rawLines.length - 1].t - start + 4);
     const duration = Math.min(maxDur, Math.max(2, Math.round(span * 100) / 100));
-    const lines = segmentLines(rawLines, start, duration);
+    let lines = segmentLines(rawLines, start, duration);
+    // opening / ending: teks pembuka di awal segmen, teks penutup 2 detik terakhir.
+    const intro = String(body.intro || '').trim().slice(0, 80);
+    const outro = String(body.outro || '').trim().slice(0, 80);
+    if (intro) lines = [{ t: 0, text: intro }, ...lines.filter((l) => l.t > 1.2)];
+    if (outro) lines = [...lines.filter((l) => l.t < duration - 2.4), { t: Math.max(1.5, duration - 2.2), text: outro }];
     if (!lines.length) { json(res, 400, { error: 'tidak ada lirik di segmen itu' }); return true; }
 
     const id = crypto.randomBytes(4).toString('hex').toUpperCase();
@@ -635,6 +715,7 @@ async function handle(req, res, url) {
       code: job.id, engine: job.engine, state: job.state, error: job.error || null,
       elapsed: Math.round(((job.finishedAt || Date.now()) - (job.startedAt || job.createdAt)) / 1000),
       seconds: job.finishedAt ? Math.round((job.finishedAt - job.startedAt) / 1000) : null,
+      progress: jobProgress(job),
     });
     return true;
   }

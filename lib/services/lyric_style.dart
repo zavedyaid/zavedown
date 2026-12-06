@@ -73,12 +73,16 @@ class LyricJob {
     required this.state,
     this.error,
     this.seconds,
+    this.progress,
   });
 
   final String code;
   final String state;
   final String? error;
   final int? seconds;
+
+  /// 0..1 selama `state == rendering` (null kalau server tidak bisa menghitung).
+  final double? progress;
 
   bool get done => state == 'done';
   bool get failed => state == 'error';
@@ -88,10 +92,10 @@ class LyricJob {
     state: j['state']?.toString() ?? '',
     error: j['error']?.toString(),
     seconds: (j['seconds'] as num?)?.toInt(),
+    progress: (j['progress'] as num?)?.toDouble(),
   );
 }
 
-/// Hasil "ambil lagu dari YouTube": audio di server + lirik yang sudah sesuai.
 /// Satu pilihan subtitle YouTube (bahasa + resmi/otomatis).
 class LyricCaption {
   const LyricCaption({required this.lang, this.manual = false});
@@ -107,6 +111,7 @@ class LyricCaption {
   );
 }
 
+/// Hasil "ambil lagu dari YouTube": audio di server + lirik yang sudah sesuai.
 class LyricTrack {
   const LyricTrack({
     required this.audio,

@@ -484,8 +484,10 @@ class _LyricStudioScreenState extends State<LyricStudioScreen> {
 
   String get _stageLabel => switch (_stage) {
     _Stage.uploading => 'Upload audio ${(_progress * 2 * 100).round()}%',
-    _Stage.rendering =>
-      _job == null ? 'Kirim ke server…' : 'Dirender di server…',
+    _Stage.rendering => switch (_job?.progress) {
+      null => _job == null ? 'Kirim ke server…' : 'Dirender di server…',
+      final p => 'Dirender di server… ${(p * 100).round()}%',
+    },
     _Stage.fetching => 'Ambil video ${(_progress * 100).round()}%',
     _Stage.done => 'Bikin lagi',
     _Stage.idle => 'Render video',
@@ -1065,7 +1067,10 @@ class _LyricStudioScreenState extends State<LyricStudioScreen> {
           const SizedBox(height: 6),
           LinearProgressIndicator(
             value: _stage == _Stage.rendering
-                ? null
+                ? switch (_job?.progress) {
+                    null => null,
+                    final p => (0.5 + p * 0.5).clamp(0.0, 1.0),
+                  }
                 : _progress.clamp(0.0, 1.0),
             minHeight: 6,
           ),
