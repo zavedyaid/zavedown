@@ -1119,7 +1119,7 @@ class _LyricStudioScreenState extends State<LyricStudioScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'Preview lagu — putar, lalu tandai awal/akhir',
+                    'Preview lagu — skip ±10 dtk atau geser slider, lalu tandai awal/akhir',
                     style: TextStyle(fontSize: 11, color: sub),
                   ),
                   const SizedBox(height: 6),
