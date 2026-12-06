@@ -46,6 +46,10 @@ class _LyricStudioScreenState extends State<LyricStudioScreen> {
   final _title = TextEditingController(text: 'lirik');
   final _ytUrl = TextEditingController();
   final _startCtl = TextEditingController(text: '0');
+  final _endCtl = TextEditingController(text: '30');
+  final _searchCtl = TextEditingController();
+  final _introCtl = TextEditingController();
+  final _outroCtl = TextEditingController(text: '© ZaveDown');
 
   List<LyricEngine> _engines = const [];
   String _engineId = '';
@@ -71,6 +75,14 @@ class _LyricStudioScreenState extends State<LyricStudioScreen> {
   double _clipStart = 0;
   int _clip = 30;
 
+  /// Preview lagu (audio di server) + posisi putar saat ini.
+  VideoPlayerController? _preview;
+  double _previewPos = 0;
+
+  /// Hasil pencarian lagu (kata kunci di YouTube).
+  final List<LyricSearchHit> _hits = [];
+  bool _searching = false;
+
   String _quality = '720';
   int _fps = 30;
   _Stage _stage = _Stage.idle;
@@ -93,10 +105,15 @@ class _LyricStudioScreenState extends State<LyricStudioScreen> {
   void dispose() {
     _timer?.cancel();
     _player?.dispose();
+    _preview?.dispose();
     _lyrics.dispose();
     _title.dispose();
     _ytUrl.dispose();
     _startCtl.dispose();
+    _endCtl.dispose();
+    _searchCtl.dispose();
+    _introCtl.dispose();
+    _outroCtl.dispose();
     super.dispose();
   }
 
@@ -204,6 +221,88 @@ class _LyricStudioScreenState extends State<LyricStudioScreen> {
       setState(() => _error = 'Tempel link YouTube dulu.');
       return;
     }
+    await _fetchUrl(url);
+  }
+
+  /// Cari lagu pakai kata kunci (mis. "sempurna").
+  Future<void> _runSearch() async {
+    final q = _searchCtl.text.trim();
+    if (q.length < 2) {
+      setState(() => _error = 'Ketik minimal 2 huruf buat cari lagu.');
+      return;
+    }
+    setState(() {
+      _searching = true;
+      _error = null;
+    });
+    try {
+      final hits = await _api.search(q);
+      if (!mounted) return;
+      setState(() {
+        _hits
+          ..clear()
+          ..addAll(hits);
+      });
+    } catch (e) {
+      if (mounted) setState(() => _error = e.toString());
+    } finally {
+      if (mounted) setState(() => _searching = false);
+    }
+  }
+
+  /// Putar preview lagu dari server (butuh Range; server sudah kirim 206).
+  Future<void> _startPreview(String audioId) async {
+    await _preview?.dispose();
+    _preview = null;
+    final c = VideoPlayerController.networkUrl(
+      Uri.parse(_api.streamUrl(audioId)),
+    );
+    try {
+      await c.initialize();
+    } catch (_) {
+      if (mounted) setState(() => _error = 'Preview lagu gagal diputar.');
+      return;
+    }
+    if (!mounted) return;
+    setState(() => _preview = c);
+    c.addListener(() {
+      if (!mounted) return;
+      final pos = c.value.position.inMilliseconds / 1000;
+      if ((pos - _previewPos).abs() > 0.2) setState(() => _previewPos = pos);
+    });
+    await c.play();
+  }
+
+  void _togglePreview() {
+    final c = _preview;
+    if (c == null) return;
+    c.value.isPlaying ? c.pause() : c.play();
+    setState(() {});
+  }
+
+  void _markStart() {
+    final pos = _previewPos;
+    setState(() {
+      _clipStart = pos;
+      _startCtl.text = pos.toStringAsFixed(1);
+      if (_clipStart + _clip > (_track?.duration ?? _audioDuration)) {
+        _clip = 10;
+      }
+      _endCtl.text = (_clipStart + _clip).toStringAsFixed(1);
+    });
+  }
+
+  void _markEnd() {
+    final pos = _previewPos;
+    final start = _clipStart;
+    setState(() {
+      final span = (pos - start).clamp(10.0, 60.0);
+      _clip = span.round();
+      _endCtl.text = (start + _clip).toStringAsFixed(1);
+    });
+  }
+
+  Future<void> _fetchUrl(String url) async {
     setState(() {
       _fetchingTrack = true;
       _error = null;
@@ -235,7 +334,9 @@ class _LyricStudioScreenState extends State<LyricStudioScreen> {
             _title.text = t.length > 40 ? t.substring(0, 40) : t;
           }
         }
+        _endCtl.text = (_clipStart + _clip).toStringAsFixed(1);
       });
+      if (track.audio.isNotEmpty) await _startPreview(track.audio);
       if (track.lines.isEmpty && mounted) {
         setState(
           () => _trackInfo =
@@ -369,10 +470,13 @@ class _LyricStudioScreenState extends State<LyricStudioScreen> {
         variant: variantId,
         theme: engine?.isLytune == true ? _themeId : null,
         fx: engine?.isLytune == true ? _fxId : null,
-        artist: 'ZaveDyaID',
+        artist: 'ZaveDown',
         lines: lines,
         start: start,
         duration: clip.toDouble(),
+        end: start + clip,
+        intro: _introCtl.text,
+        outro: _outroCtl.text,
         audio: audioId,
         quality: _quality,
         fps: _fps,
@@ -593,6 +697,95 @@ class _LyricStudioScreenState extends State<LyricStudioScreen> {
           )
         else ...[
           TextField(
+            controller: _searchCtl,
+            enabled: !_busy,
+            textInputAction: TextInputAction.search,
+            onSubmitted: (_) => _runSearch(),
+            style: TextStyle(fontSize: 13, color: line),
+            decoration: InputDecoration(
+              hintText: 'Cari lagu… mis. sempurna',
+              hintStyle: TextStyle(
+                fontSize: 12,
+                color: sub.withValues(alpha: 0.7),
+              ),
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(8),
+              ),
+              isDense: true,
+              contentPadding: const EdgeInsets.all(12),
+            ),
+          ),
+          const SizedBox(height: 8),
+          SizedBox(
+            width: double.infinity,
+            child: NeoButton(
+              label: _searching ? 'Mencari…' : 'Cari lagu',
+              onTap: _busy ? null : _runSearch,
+            ),
+          ),
+          if (_hits.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            for (final hit in _hits)
+              GestureDetector(
+                onTap: _busy
+                    ? null
+                    : () {
+                        _ytUrl.text = hit.url;
+                        _fetchUrl(hit.url);
+                      },
+                child: Container(
+                  padding: const EdgeInsets.symmetric(vertical: 7),
+                  decoration: BoxDecoration(
+                    border: Border(
+                      bottom: BorderSide(color: sub.withValues(alpha: 0.25)),
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(6),
+                        child: Image.network(
+                          hit.thumb,
+                          width: 64,
+                          height: 36,
+                          fit: BoxFit.cover,
+                          headers: imageHeaders(),
+                          errorBuilder: (_, _, _) =>
+                              const SizedBox(width: 64, height: 36),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              hit.title,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 12, color: line),
+                            ),
+                            Text(
+                              '${hit.channel}${hit.duration > 0 ? ' · ${hit.duration.round()}s' : ''}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 10, color: sub),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            const SizedBox(height: 10),
+            Text(
+              'ATAU TEMPEL LINK LANGSUNG',
+              style: TextStyle(fontSize: 10, letterSpacing: 1.2, color: sub),
+            ),
+            const SizedBox(height: 6),
+          ],
+          TextField(
             controller: _ytUrl,
             enabled: !_busy,
             keyboardType: TextInputType.url,
@@ -719,7 +912,7 @@ class _LyricStudioScreenState extends State<LyricStudioScreen> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            '3. DURASI VIDEO',
+            '3. SEGMEN & PREVIEW',
             style: TextStyle(fontSize: 11, letterSpacing: 1.4, color: sub),
           ),
           const SizedBox(height: 8),
@@ -735,14 +928,13 @@ class _LyricStudioScreenState extends State<LyricStudioScreen> {
                   style: TextStyle(fontSize: 13, color: line),
                   onChanged: (v) {
                     final parsed = double.tryParse(v.replaceAll(',', '.'));
-                    setState(
-                      () => _clipStart = (parsed ?? 0)
-                          .clamp(0, maxStart)
-                          .toDouble(),
-                    );
+                    setState(() {
+                      _clipStart = (parsed ?? 0).clamp(0, maxStart).toDouble();
+                      _endCtl.text = (_clipStart + _clip).toStringAsFixed(1);
+                    });
                   },
                   decoration: InputDecoration(
-                    labelText: 'Mulai dari detik',
+                    labelText: 'Mulai detik',
                     labelStyle: TextStyle(fontSize: 12, color: sub),
                     border: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(8),
@@ -754,27 +946,103 @@ class _LyricStudioScreenState extends State<LyricStudioScreen> {
               ),
               const SizedBox(width: 8),
               Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Durasi $clip detik',
-                      style: TextStyle(fontSize: 12, color: sub),
+                child: TextField(
+                  controller: _endCtl,
+                  enabled: !_busy,
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
+                  style: TextStyle(fontSize: 13, color: line),
+                  onChanged: (v) {
+                    final parsed = double.tryParse(v.replaceAll(',', '.'));
+                    if (parsed == null) return;
+                    setState(() {
+                      final span = (parsed - _clipStart)
+                          .clamp(10.0, isCinema ? 10.0 : 60.0)
+                          .round();
+                      _clip = span;
+                      _endCtl.text = (_clipStart + _clip).toStringAsFixed(1);
+                    });
+                  },
+                  decoration: InputDecoration(
+                    labelText: 'Akhir detik',
+                    labelStyle: TextStyle(fontSize: 12, color: sub),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(8),
                     ),
-                    Slider(
-                      value: clip.toDouble(),
-                      min: 10,
-                      max: isCinema ? 10 : 60,
-                      divisions: isCinema ? 1 : 50,
-                      onChanged: _busy || isCinema
-                          ? null
-                          : (v) => setState(() => _clip = v.round()),
-                    ),
-                  ],
+                    isDense: true,
+                    contentPadding: const EdgeInsets.all(12),
+                  ),
                 ),
               ),
             ],
           ),
+          const SizedBox(height: 10),
+          Text(
+            'Durasi video: $clip detik (maks 60)',
+            style: TextStyle(fontSize: 12, color: sub),
+          ),
+          if (_preview != null) ...[
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                border: Border.all(color: sub.withValues(alpha: 0.35)),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Preview lagu — putar, lalu tandai awal/akhir',
+                    style: TextStyle(fontSize: 11, color: sub),
+                  ),
+                  const SizedBox(height: 6),
+                  Row(
+                    children: [
+                      GestureDetector(
+                        onTap: _busy ? null : _togglePreview,
+                        child: Icon(
+                          (_preview?.value.isPlaying ?? false)
+                              ? Icons.pause_circle_filled
+                              : Icons.play_circle_filled,
+                          size: 30,
+                          color: ZavColors.accent,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          '${_previewPos.toStringAsFixed(1)}s / '
+                          '${(_preview?.value.duration.inSeconds ?? 0)}s',
+                          style: TextStyle(fontSize: 11.5, color: line),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: NeoButton(
+                          label: 'Awal di sini',
+                          onTap: _busy ? null : _markStart,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: NeoButton(
+                          label: 'Akhir di sini',
+                          onTap: _busy ? null : _markEnd,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ],
+          const SizedBox(height: 8),
           Text(
             isCinema
                 ? 'Sinema 3D dibatasi 10 detik (render tanpa GPU).'
@@ -825,6 +1093,48 @@ class _LyricStudioScreenState extends State<LyricStudioScreen> {
           style: TextStyle(fontSize: 13, color: line),
           decoration: InputDecoration(
             labelText: 'Judul / nama file',
+            labelStyle: TextStyle(fontSize: 12, color: sub),
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+            isDense: true,
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: 12,
+              vertical: 12,
+            ),
+          ),
+        ),
+        const SizedBox(height: 8),
+        TextField(
+          controller: _introCtl,
+          enabled: !_busy,
+          style: TextStyle(fontSize: 13, color: line),
+          decoration: InputDecoration(
+            labelText: 'Opening (teks pembuka, opsional)',
+            hintText: 'mis. SEMPURNA · Andra and The Backbone',
+            hintStyle: TextStyle(
+              fontSize: 12,
+              color: sub.withValues(alpha: 0.7),
+            ),
+            labelStyle: TextStyle(fontSize: 12, color: sub),
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+            isDense: true,
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: 12,
+              vertical: 12,
+            ),
+          ),
+        ),
+        const SizedBox(height: 8),
+        TextField(
+          controller: _outroCtl,
+          enabled: !_busy,
+          style: TextStyle(fontSize: 13, color: line),
+          decoration: InputDecoration(
+            labelText: 'Ending / watermark (teks penutup)',
+            hintText: '© ZaveDown',
+            hintStyle: TextStyle(
+              fontSize: 12,
+              color: sub.withValues(alpha: 0.7),
+            ),
             labelStyle: TextStyle(fontSize: 12, color: sub),
             border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
             isDense: true,
@@ -1007,8 +1317,10 @@ class _LyricStudioScreenState extends State<LyricStudioScreen> {
               value: _quality,
               underline: const SizedBox.shrink(),
               isDense: true,
+              isExpanded: true,
               style: TextStyle(fontSize: 13, color: line),
               items: const [
+                DropdownMenuItem(value: '360', child: Text('360p')),
                 DropdownMenuItem(value: '720', child: Text('720p')),
                 DropdownMenuItem(value: '1080', child: Text('1080p')),
               ],

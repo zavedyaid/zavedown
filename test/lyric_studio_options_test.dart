@@ -114,19 +114,30 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('durasi video 10-60 detik dan detik mulai bisa diatur', (
-      tester,
-    ) async {
+    testWidgets('segmen awal & akhir bisa diatur 10-60 detik', (tester) async {
       await _open(tester);
 
-      expect(find.text('3. DURASI VIDEO'), findsOneWidget);
-      expect(find.text('Durasi 30 detik'), findsOneWidget);
+      expect(find.text('3. SEGMEN & PREVIEW'), findsOneWidget);
+      expect(find.text('Durasi video: 30 detik (maks 60)'), findsOneWidget);
 
-      final slider = find.byType(Slider);
-      expect(slider, findsOneWidget);
-      await tester.drag(slider, const Offset(120, 0));
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Akhir detik'),
+        '45',
+      );
       await tester.pump();
-      expect(find.text('Durasi 30 detik'), findsNothing);
+      expect(find.text('Durasi video: 45 detik (maks 60)'), findsOneWidget);
+
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Mulai detik'),
+        '20',
+      );
+      await tester.pump();
+      // tanpa audio belum ada batas lagu, jadi awal tetap 0 dan segmen jadi 45 s
+      final endField = tester.widget<TextField>(
+        find.widgetWithText(TextField, 'Akhir detik'),
+      );
+      expect(endField.controller!.text, '45.0');
+      expect(find.text('Durasi video: 45 detik (maks 60)'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 
@@ -151,7 +162,7 @@ void main() {
       await tester.tap(find.text('YOUTUBE'));
       await tester.pump();
       await tester.enterText(
-        find.byType(TextField).first,
+        find.byType(TextField).at(1), // 0 = kotak cari lagu, 1 = link YouTube
         'https://youtu.be/uji',
       );
       await tester.tap(find.text('AMBIL LAGU'));

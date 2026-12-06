@@ -111,6 +111,34 @@ class LyricCaption {
   );
 }
 
+/// Satu hasil pencarian lagu di YouTube (`GET /api/search`).
+class LyricSearchHit {
+  const LyricSearchHit({
+    required this.id,
+    required this.url,
+    required this.title,
+    this.channel = '',
+    this.duration = 0,
+    this.thumb = '',
+  });
+
+  final String id;
+  final String url;
+  final String title;
+  final String channel;
+  final double duration;
+  final String thumb;
+
+  factory LyricSearchHit.fromJson(Map<String, dynamic> j) => LyricSearchHit(
+    id: j['id']?.toString() ?? '',
+    url: j['url']?.toString() ?? '',
+    title: j['title']?.toString() ?? '',
+    channel: j['channel']?.toString() ?? '',
+    duration: (j['duration'] as num?)?.toDouble() ?? 0,
+    thumb: j['thumb']?.toString() ?? '',
+  );
+}
+
 /// Hasil "ambil lagu dari YouTube": audio di server + lirik yang sudah sesuai.
 class LyricTrack {
   const LyricTrack({
@@ -226,6 +254,20 @@ class LyricStyleApi {
         .toList();
   }
 
+  /// URL audio di server — dipakai untuk preview (bisa di-seek, server kirim 206).
+  String streamUrl(String audioId) => '$base/api/audio?id=$audioId';
+
+  /// Cari lagu di YouTube pakai kata kunci (mis. "sempurna").
+  Future<List<LyricSearchHit>> search(String q, {int limit = 8}) async {
+    final query = Uri.encodeQueryComponent(q.trim());
+    final json = await _json(
+      '$base/api/search?limit=$limit&q=$query',
+      timeout: const Duration(seconds: 90),
+    );
+    final list = (json?['results'] as List?) ?? const [];
+    return list.whereType<Map<String, dynamic>>().map(LyricSearchHit.fromJson).toList();
+  }
+
   Future<LyricAudio> uploadAudio(
     File file, {
     void Function(double progress)? onProgress,
@@ -259,10 +301,13 @@ class LyricStyleApi {
     String? variant,
     String? theme,
     String? fx,
-    String artist = 'ZaveDyaID',
+    String artist = 'ZaveDown',
     required List<MapEntry<double, String>> lines,
     required double duration,
     double start = 0,
+    double? end,
+    String? intro,
+    String? outro,
     String? audio,
     String quality = '720',
     int fps = 30,
@@ -288,6 +333,9 @@ class LyricStyleApi {
         'fps': fps,
         'start': start,
         'duration': duration,
+        if (end != null) 'end': end,
+        if (intro != null && intro.trim().isNotEmpty) 'intro': intro.trim(),
+        if (outro != null && outro.trim().isNotEmpty) 'outro': outro.trim(),
         'title': title,
         'audio': ?audio,
         'lines': [
