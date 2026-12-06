@@ -5,6 +5,7 @@ import 'package:http/testing.dart';
 import 'package:zavedown/core/theme.dart';
 import 'package:zavedown/screens/lyric_studio_screen.dart';
 import 'package:zavedown/services/lyric_catalog.dart';
+import 'package:zavedown/services/lyric_style.dart';
 
 const _base = 'https://contoh.test/lyricstyle';
 
@@ -42,9 +43,39 @@ const _catalogJson = '''
 }
 ''';
 
-Widget _app() => MaterialApp(
+/// Server tiruan: satu lagu dengan dua bahasa caption.
+class _FakeApi extends LyricStyleApi {
+  const _FakeApi() : super(base: _base);
+
+  @override
+  Future<LyricTrack> fromYoutube(
+    String url, {
+    String? lang,
+    bool transcribe = true,
+  }) async => const LyricTrack(
+    audio: 'AAAA1111',
+    title: 'Lagu Uji',
+    duration: 200,
+    lines: [MapEntry(1.0, 'baris asli')],
+    source: 'caption',
+    captionLang: 'en',
+    captions: [
+      LyricCaption(lang: 'en', manual: true),
+      LyricCaption(lang: 'id'),
+    ],
+  );
+
+  @override
+  Future<List<MapEntry<double, String>>> captionLines({
+    required String audio,
+    required String lang,
+  }) async => [MapEntry(1, 'terjemahan $lang')];
+}
+
+Widget _app({LyricStyleApi? styleApi}) => MaterialApp(
   theme: ZavTheme.light(),
   home: LyricStudioScreen(
+    styleApi: styleApi ?? const LyricStyleApi(base: _base),
     catalogApi: LyricCatalogApi(
       base: _base,
       client: MockClient(
@@ -58,12 +89,12 @@ Widget _app() => MaterialApp(
   ),
 );
 
-Future<void> _open(WidgetTester tester) async {
+Future<void> _open(WidgetTester tester, {LyricStyleApi? styleApi}) async {
   tester.view.physicalSize = const Size(1080, 9600);
   tester.view.devicePixelRatio = 3;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
-  await tester.pumpWidget(_app());
+  await tester.pumpWidget(_app(styleApi: styleApi));
   await tester.pump();
   await tester.pump(const Duration(milliseconds: 100));
 }
@@ -79,7 +110,7 @@ void main() {
       await tester.tap(find.text('YOUTUBE'));
       await tester.pump();
 
-      expect(find.text('Ambil lagu'.toUpperCase()), findsOneWidget);
+      expect(find.text('AMBIL LAGU'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 
@@ -111,6 +142,30 @@ void main() {
       await tester.pump(const Duration(milliseconds: 400));
 
       expect(find.text('120'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('lagu YouTube bisa ganti bahasa lirik', (tester) async {
+      await _open(tester, styleApi: const _FakeApi());
+
+      await tester.tap(find.text('YOUTUBE'));
+      await tester.pump();
+      await tester.enterText(
+        find.byType(TextField).first,
+        'https://youtu.be/uji',
+      );
+      await tester.tap(find.text('AMBIL LAGU'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+
+      expect(find.text('en · resmi'), findsOneWidget);
+      expect(find.text('id'), findsOneWidget);
+
+      await tester.tap(find.text('id'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+
+      expect(find.textContaining('terjemahan id'), findsWidgets);
       expect(tester.takeException(), isNull);
     });
   });

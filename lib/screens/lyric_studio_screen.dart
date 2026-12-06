@@ -293,6 +293,32 @@ class _LyricStudioScreenState extends State<LyricStudioScreen> {
     }
   }
 
+  /// Ganti bahasa lirik caption (YouTube punya banyak bahasa).
+  Future<void> _switchCaption(LyricCaption cap) async {
+    final track = _track;
+    if (track == null || _busy) return;
+    if (cap.lang == track.captionLang) return;
+    setState(() {
+      _detecting = true;
+      _error = null;
+    });
+    try {
+      final lines = await _api.captionLines(audio: track.audio, lang: cap.lang);
+      if (!mounted) return;
+      if (lines.isEmpty) throw HttpError('Caption ${cap.lang} kosong.');
+      setState(() {
+        _track = track.copyWith(captionLang: cap.lang, lines: lines);
+        _lyrics.text = formatLrc(lines);
+        _trackInfo =
+            '${track.title} · ${track.duration.round()}s · lirik: ${cap.label}';
+      });
+    } catch (e) {
+      if (mounted) setState(() => _error = e.toString());
+    } finally {
+      if (mounted) setState(() => _detecting = false);
+    }
+  }
+
   Future<void> _start() async {
     final variantId = _variantId;
     if (variantId == null) return;
@@ -590,6 +616,46 @@ class _LyricStudioScreenState extends State<LyricStudioScreen> {
         if (_trackInfo.isNotEmpty) ...[
           const SizedBox(height: 8),
           Text(_trackInfo, style: TextStyle(fontSize: 11.5, color: sub)),
+        ],
+        if ((_track?.captions.length ?? 0) > 1) ...[
+          const SizedBox(height: 8),
+          SizedBox(
+            height: 30,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              itemCount: _track!.captions.length,
+              separatorBuilder: (_, _) => const SizedBox(width: 6),
+              itemBuilder: (context, i) {
+                final cap = _track!.captions[i];
+                final selected = cap.lang == _track!.captionLang;
+                return GestureDetector(
+                  onTap: _busy ? null : () => _switchCaption(cap),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: selected ? ZavColors.accent : Colors.transparent,
+                      border: Border.all(
+                        color: selected
+                            ? ZavColors.accent
+                            : sub.withValues(alpha: 0.45),
+                      ),
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    child: Text(
+                      cap.label,
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        color: selected ? Colors.white : line,
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
         ],
         const SizedBox(height: 10),
         SizedBox(

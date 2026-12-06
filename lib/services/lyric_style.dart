@@ -92,6 +92,21 @@ class LyricJob {
 }
 
 /// Hasil "ambil lagu dari YouTube": audio di server + lirik yang sudah sesuai.
+/// Satu pilihan subtitle YouTube (bahasa + resmi/otomatis).
+class LyricCaption {
+  const LyricCaption({required this.lang, this.manual = false});
+
+  final String lang;
+  final bool manual;
+
+  String get label => manual ? '$lang · resmi' : lang;
+
+  factory LyricCaption.fromJson(Map<String, dynamic> j) => LyricCaption(
+    lang: j['lang']?.toString() ?? '',
+    manual: j['manual'] == true,
+  );
+}
+
 class LyricTrack {
   const LyricTrack({
     required this.audio,
@@ -100,6 +115,7 @@ class LyricTrack {
     required this.lines,
     this.source = 'none',
     this.captionLang,
+    this.captions = const [],
   });
 
   final String audio;
@@ -110,6 +126,23 @@ class LyricTrack {
   /// `caption` (subtitle resmi), `auto-caption` (otomatis YouTube), `whisper`.
   final String source;
   final String? captionLang;
+
+  /// Semua bahasa caption yang tersedia (untuk ganti bahasa lirik).
+  final List<LyricCaption> captions;
+
+  LyricTrack copyWith({
+    List<MapEntry<double, String>>? lines,
+    String? source,
+    String? captionLang,
+  }) => LyricTrack(
+    audio: audio,
+    title: title,
+    duration: duration,
+    lines: lines ?? this.lines,
+    source: source ?? this.source,
+    captionLang: captionLang ?? this.captionLang,
+    captions: captions,
+  );
 
   String get sourceLabel => switch (source) {
     'caption' => 'lirik resmi${captionLang == null ? '' : ' ($captionLang)'}',
@@ -125,8 +158,26 @@ class LyricTrack {
     duration: (j['duration'] as num?)?.toDouble() ?? 0,
     source: j['source']?.toString() ?? 'none',
     captionLang: j['captionLang']?.toString(),
+    captions: parseCaptions(j['captions']),
     lines: parseLineList(j['lines']),
   );
+}
+
+/// Ubah `[{lang, manual}]` dari server jadi daftar caption.
+List<LyricCaption> parseCaptions(Object? raw) {
+  if (raw is! List) return const [];
+  final out = <LyricCaption>[];
+  for (final item in raw) {
+    if (item is! Map) continue;
+    final c = LyricCaption.fromJson(item.cast<String, dynamic>());
+    if (c.lang.isEmpty) continue;
+    out.add(c);
+  }
+  out.sort((a, b) {
+    if (a.manual != b.manual) return a.manual ? -1 : 1;
+    return a.lang.compareTo(b.lang);
+  });
+  return out;
 }
 
 /// Ubah `[{t, text}]` dari server jadi baris bertimestamp.
@@ -262,6 +313,20 @@ class LyricStyleApi {
     );
     if (json == null) throw HttpError('Server tidak membalas');
     return LyricTrack.fromJson(json);
+  }
+
+  /// Ambil lirik caption bahasa lain untuk audio YouTube yang sudah di server.
+  Future<List<MapEntry<double, String>>> captionLines({
+    required String audio,
+    required String lang,
+  }) async {
+    final json = await _json(
+      '$base/api/captions',
+      method: 'POST',
+      body: jsonEncode({'audio': audio, 'lang': lang}),
+      timeout: const Duration(minutes: 2),
+    );
+    return parseLineList(json?['lines']);
   }
 
   /// Deteksi lirik dari audio yang sudah di server (faster-whisper).

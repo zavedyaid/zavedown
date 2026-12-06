@@ -99,6 +99,10 @@
       <input id="ytUrl" type="text" placeholder="https://youtu.be/...">
       <button id="ytGo" class="ghost">AMBIL LAGU + LIRIK</button>
       <div id="ytInfo" class="sub" style="margin-top:6px"></div>
+      <div id="capWrap" style="display:none;margin-top:8px">
+        <label>BAHASA LIRIK (caption)</label>
+        <select id="capLang"></select>
+      </div>
     </div>
 
     <label>DETEKSI LIRIK DARI AUDIO (whisper, tanpa lirik manual)</label>
@@ -366,6 +370,7 @@ $('ytGo').onclick = async () => {
     $('lyrics').value = linesToText(lines);
     $('ytInfo').textContent = (j.title || '') + ' · ' + fmt(j.duration) + ' · lirik: ' +
       (j.source === 'whisper' ? 'deteksi audio' : (j.captionLang || '?') + (j.source === 'auto-caption' ? ' (otomatis)' : ''));
+    fillCaptions(j.captions || [], j.captionLang);
     if (Number($('start').value) === 0 && j.duration > 60) $('start').value = String(Math.round(Math.min(j.duration * 0.15, 60)));
     refreshSegmentInfo();
   } catch (e) {
@@ -395,6 +400,41 @@ $('detect').onclick = async () => {
     $('detectInfo').textContent = 'Gagal: ' + (e.message || e);
   } finally {
     $('detect').disabled = false;
+  }
+};
+
+function fillCaptions(list, current) {
+  const wrap = $('capWrap');
+  const sel = $('capLang');
+  const sorted = [...list].sort((a, b) => (a.manual === b.manual ? a.lang.localeCompare(b.lang) : a.manual ? -1 : 1));
+  sel.innerHTML = '';
+  sorted.forEach((c) => {
+    const o = document.createElement('option');
+    o.value = c.lang;
+    o.textContent = c.lang + (c.manual ? ' · resmi' : '');
+    if (c.lang === current) o.selected = true;
+    sel.appendChild(o);
+  });
+  wrap.style.display = sorted.length > 1 ? 'block' : 'none';
+}
+
+$('capLang').onchange = async () => {
+  if (!audioId) return;
+  const lang = $('capLang').value;
+  $('ytInfo').textContent = 'Mengambil lirik bahasa ' + lang + '…';
+  try {
+    const res = await fetch(API + '/api/captions', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ audio: audioId, lang }),
+    });
+    const j = await res.json();
+    if (!res.ok) throw new Error(j.error || ('Server balas ' + res.status));
+    lines = j.lines || [];
+    $('lyrics').value = linesToText(lines);
+    $('ytInfo').textContent = 'Lirik: ' + lang + (j.source === 'auto-caption' ? ' (otomatis)' : '');
+    refreshSegmentInfo();
+  } catch (e) {
+    $('ytInfo').textContent = 'Gagal ganti bahasa: ' + (e.message || e);
   }
 };
 

@@ -1,12 +1,12 @@
 {
-  "updated": "2026-12-05",
+  "updated": "2026-12-06",
   "note": "Iklan/slide promo di beranda app ZaveDown. Tambah slide baru di sini, restart zavedown-web — app langsung menampilkannya tanpa rilis APK baru. Field: id (unik), tag, title, body, cta, url, color (hex), icon (lihat lib/services/promo.dart), active, until (opsional, ISO date).",
   "slides": [
     {
       "id": "lirik",
       "tag": "BARU",
       "title": "STUDIO LIRIK",
-      "body": "Lagu + lirik jadi video 9:16. 90 variant x 30 tema x 8 efek, render di server.",
+      "body": "Lagu dari HP atau link YouTube (liriknya ikut), deteksi lirik dari audio, potong 10-60 detik, fps 30/60/120. 90 gaya x 30 tema x 8 efek, render di server.",
       "cta": "Bikin video",
       "url": "https://zavedown.zavedya.id/lyricstyle/",
       "color": "#7A5AF8",

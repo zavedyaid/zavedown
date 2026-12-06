@@ -63,7 +63,9 @@ class PromoSlide {
       id: 'lirik',
       tag: 'BARU',
       title: 'STUDIO LIRIK',
-      body: 'Lagu + lirik jadi video 9:16. 90 variant x 30 tema x 8 efek, render di server.',
+      body:
+          'Lagu dari HP atau link YouTube (liriknya ikut), deteksi lirik dari audio, '
+          'potong 10-60 detik, fps 30/60/120. 90 gaya x 30 tema x 8 efek.',
       cta: 'Bikin video',
       url: 'https://zavedown.zavedya.id/lyricstyle/',
       color: '#7A5AF8',
@@ -171,7 +173,9 @@ class PromoFeed {
     try {
       final map = jsonDecode(raw);
       if (map is! Map) return <String, int>{};
-      return map.map((k, v) => MapEntry(k.toString(), (v as num?)?.toInt() ?? 0));
+      return map.map(
+        (k, v) => MapEntry(k.toString(), (v as num?)?.toInt() ?? 0),
+      );
     } catch (_) {
       return <String, int>{};
     }
@@ -183,7 +187,10 @@ class PromoFeed {
     try {
       final list = jsonDecode(raw);
       if (list is! List) return null;
-      final slides = list.map(PromoSlide.fromJson).whereType<PromoSlide>().toList();
+      final slides = list
+          .map(PromoSlide.fromJson)
+          .whereType<PromoSlide>()
+          .toList();
       return slides.isEmpty ? null : slides;
     } catch (_) {
       return null;
@@ -210,13 +217,13 @@ class PromoFeed {
   }
 
   static Map<String, Object> _toJson(PromoSlide s) => {
-        'id': s.id,
-        'tag': s.tag,
-        'title': s.title,
-        'body': s.body,
-        'cta': s.cta,
-        'url': s.url,
-        'color': s.color,
-        'icon': s.icon,
-      };
+    'id': s.id,
+    'tag': s.tag,
+    'title': s.title,
+    'body': s.body,
+    'cta': s.cta,
+    'url': s.url,
+    'color': s.color,
+    'icon': s.icon,
+  };
 }
