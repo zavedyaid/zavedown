@@ -9,11 +9,14 @@ const crypto = require('node:crypto');
 const DIR = path.join(__dirname, 'lyricstyle');
 const SPOOL = path.join(__dirname, '.spool', 'lyricstyle');
 const FFMPEG = process.env.FFMPEG || '/root/.hermes/tools/ffmpeg-9.0.1-linux-x64/bin/ffmpeg';
+const FFPROBE = process.env.FFPROBE || '/root/.hermes/tools/ffmpeg-9.0.1-linux-x64/bin/ffprobe';
 const PY = process.env.LYRIC_PY || '/root/.hermes/tools/python-3.14.9+20261021-linux-x64/bin/python3';
 // Service systemd tidak mewarisi PYTHONPATH sesi shell; PIL ada di site-packages venv hermes.
 const PY_SITE = process.env.LYRIC_SITE || '/root/.hermes/installs/8a4017c4cabfe15f/environments/392ac47c1307469b82c471e691a25510/venv/lib/python3.14/site-packages';
 const PY_ENV = { ...process.env, PYTHONPATH: PY_SITE, PYTHONNOUSERSITE: '1' };
 const MAX_DUR = 120;
+const AUDIO_DIR = path.join(SPOOL, '_audio');
+const MAX_AUDIO = 32 * 1024 * 1024;
 const KEEP_MS = 2 * 60 * 60 * 1000; // hasil disimpan 2 jam
 const jobs = new Map();
 
@@ -41,6 +44,29 @@ function readBody(req, limit = 256 * 1024) {
     req.on('error', reject);
   });
 }
+function probe(file) {
+  return new Promise((resolve) => {
+    const p = spawn(FFPROBE, ['-v', 'error', '-show_entries', 'format=duration', '-show_entries', 'stream=codec_type', '-of', 'json', file]);
+    let s = ''; p.stdout.on('data', (d) => (s += d));
+    p.on('close', () => {
+      try {
+        const j = JSON.parse(s);
+        const dur = Number(j.format && j.format.duration) || 0;
+        const streams = (j.streams || []).map((x) => x.codec_type);
+        resolve({ duration: dur, hasAudio: streams.includes('audio') });
+      } catch { resolve(null); }
+    });
+  });
+}
+
+function audioOf(id) {
+  if (!/^[A-Z0-9]{6,12}$/.test(id || '')) return null;
+  const dir = path.join(AUDIO_DIR, id);
+  if (!fs.existsSync(dir)) return null;
+  const f = fs.readdirSync(dir).find((n) => n.startsWith('source.'));
+  return f ? path.join(dir, f) : null;
+}
+
 function listStyles() {
   const out = spawn(PY, ['-c', 'import sys,json;sys.path.insert(0,sys.argv[1]);from styles import catalog;print(json.dumps(catalog()))', DIR], { env: PY_ENV });
   return new Promise((resolve) => {
@@ -56,10 +82,10 @@ function startRender(job) {
   fs.writeFileSync(linesPath, JSON.stringify(job.lines));
   const script = `import sys,json,os;sys.path.insert(0,sys.argv[1]);from render_video import render
 lines=json.load(open(sys.argv[2]))
-rc=render(lines,sys.argv[3],sys.argv[4],float(sys.argv[5]),fps=int(sys.argv[6]),W=int(sys.argv[7]),H=int(sys.argv[8]),title=sys.argv[9])
+rc=render(lines,sys.argv[3],sys.argv[4],float(sys.argv[5]),fps=int(sys.argv[6]),W=int(sys.argv[7]),H=int(sys.argv[8]),title=sys.argv[9],audio=(sys.argv[10] or None))
 sys.exit(rc)`;
   const outPath = path.join(dir, 'out.mp4');
-  const args = ['-c', script, DIR, linesPath, job.style, outPath, String(job.duration), String(job.fps), String(job.w), String(job.h), job.title || 'lirik'];
+  const args = ['-c', script, DIR, linesPath, job.style, outPath, String(job.duration), String(job.fps), String(job.w), String(job.h), job.title || 'lirik', job.audio || ''];
   job.state = 'rendering'; job.startedAt = Date.now();
   const p = spawn(PY, args, { env: { ...PY_ENV, FFMPEG } });
   let err = '';
@@ -78,6 +104,43 @@ async function handle(req, res, url) {
 
   if (p === '/lyricstyle/api/styles' && req.method === 'GET') { json(res, 200, { styles: await listStyles() }); return true; }
 
+  if (p === '/lyricstyle/api/audio' && req.method === 'POST') {
+    const declared = Number(req.headers['content-length'] || 0);
+    if (declared && declared > MAX_AUDIO) { json(res, 413, { error: `Audio maksimal ${Math.round(MAX_AUDIO / 1048576)} MB` }); return true; }
+    const id = crypto.randomBytes(4).toString('hex').toUpperCase();
+    const dir = path.join(AUDIO_DIR, id);
+    fs.mkdirSync(dir, { recursive: true });
+    const ct = String(req.headers['content-type'] || '');
+    const ext = ct.includes('wav') ? 'wav' : ct.includes('ogg') ? 'ogg' : ct.includes('mp4') || ct.includes('m4a') ? 'm4a' : 'mp3';
+    const dest = path.join(dir, `source.${ext}`);
+    let bytes = 0, aborted = false;
+    await new Promise((resolve) => {
+      const out = fs.createWriteStream(dest);
+      req.on('data', (c) => {
+        bytes += c.length;
+        if (bytes > MAX_AUDIO && !aborted) { aborted = true; out.destroy(); req.unpipe(out); req.resume(); resolve(); }
+      });
+      req.on('aborted', resolve);
+      out.on('finish', resolve);
+      req.pipe(out);
+    });
+    if (aborted) { fs.rmSync(dir, { recursive: true, force: true }); json(res, 413, { error: `Audio maksimal ${Math.round(MAX_AUDIO / 1048576)} MB` }); return true; }
+    if (!bytes) { fs.rmSync(dir, { recursive: true, force: true }); json(res, 413, { error: 'Audio kosong' }); return true; }
+    const info = await probe(dest);
+    if (!info || !info.duration) { fs.rmSync(dir, { recursive: true, force: true }); json(res, 422, { error: 'File bukan audio yang bisa dibaca' }); return true; }
+    json(res, 200, { audio: id, duration: Math.round(info.duration * 100) / 100, bytes, stream: '/lyricstyle/api/audio?id=' + id });
+    return true;
+  }
+
+  if (p === '/lyricstyle/api/audio' && req.method === 'GET') {
+    const file = audioOf(url.searchParams.get('id') || '');
+    if (!file) { json(res, 404, { error: 'tidak ada' }); return true; }
+    const size = fs.statSync(file).size;
+    res.writeHead(200, { 'Content-Type': 'audio/mpeg', 'Content-Length': size, 'Accept-Ranges': 'none', 'Access-Control-Allow-Origin': '*' });
+    fs.createReadStream(file).pipe(res);
+    return true;
+  }
+
   if (p === '/lyricstyle/api/render' && req.method === 'POST') {
     let body;
     try { body = JSON.parse(await readBody(req)); } catch { json(res, 400, { error: 'JSON tidak valid' }); return true; }
@@ -90,6 +153,9 @@ async function handle(req, res, url) {
     const id = crypto.randomBytes(4).toString('hex').toUpperCase();
     const job = { id, style, lines, duration, fps: body.fps === 60 ? 60 : 30, w: body.quality === '1080' ? 1080 : 720, h: body.quality === '1080' ? 1920 : 1280, title: String(body.title || 'lirik').slice(0, 40), state: 'queued', createdAt: Date.now() };
     job.h = job.w === 1080 ? 1920 : 1280;
+    const audioPath = audioOf(String(body.audio || ''));
+    if (body.audio && !audioPath) { json(res, 400, { error: 'audio tidak dikenal' }); return true; }
+    job.audio = audioPath;
     jobs.set(id, job);
     startRender(job);
     json(res, 202, { code: id, status: '/lyricstyle/api/status?code=' + id, result: '/lyricstyle/api/result?code=' + id });
