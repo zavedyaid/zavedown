@@ -363,18 +363,6 @@ async function renderFrames(opts) {
       const cdpPort = await freePort();
       const profileDir = path.join(path.dirname(outDir), `chrome-${i}-${crypto.randomBytes(3).toString('hex')}`);
       const { proc, ws, cdp } = await openStudio(cdpPort, profileDir, `http://127.0.0.1:${port}/index.html?${query}`, readyExpr, width, height, extraArgs);
-      if (process.env.STUDIO_DIAG) {
-        const gl = await cdp.send('Runtime.evaluate', {
-          expression: `(() => { const c = document.getElementById('stage'); const g = c && c.getContext('webgl2'); if (!g) return { webgl2: false }; const d = g.getExtension('WEBGL_debug_renderer_info'); return { webgl2: true, renderer: d ? g.getParameter(d.UNMASKED_RENDERER_WEBGL) : g.getParameter(g.RENDERER), size: [c.width, c.height], lost: g.isContextLost(), err: window.__studioError || null }; })()`,
-          returnByValue: true,
-        });
-        console.error('[diag] gl', JSON.stringify(gl.result && gl.result.value));
-        const px = await cdp.send('Runtime.evaluate', {
-          expression: `(() => { const c = document.getElementById('stage'); const g = c && c.getContext('webgl2'); if (!g) return null; const p = new Uint8Array(4); const out = []; for (const [x,y] of [[5,5],[240,400],[470,840]]) { g.readPixels(x,y,1,1,g.RGBA,g.UNSIGNED_BYTE,p); out.push([p[0],p[1],p[2],p[3]]); } return out; })()`,
-          returnByValue: true,
-        });
-        console.error('[diag] pixels', JSON.stringify(px.result && px.result.value));
-      }
       try {
         for (let f = first; f < last; f++) {
           await cdp.send('Runtime.evaluate', { expression: seekExpr(f / fps) });
@@ -419,7 +407,12 @@ const jobFile = process.argv[2];
 if (!jobFile) { console.error('pakai: node studio.mjs job.json'); process.exit(2); }
 const job = JSON.parse(fs.readFileSync(jobFile, 'utf8'));
 
-const fps = Math.max(12, Math.min(120, Number(job.fps) || 30));
+// Enrai memakai integrator spring kamera yang meledak (NaN -> frame hitam)
+// kalau dt terlalu besar: di 12 fps simulasi sudah rusak setelah ~1,4 detik.
+// App selalu men-render >= 30 fps, tapi thumbnail dulu diminta 12 fps sehingga
+// ketiga preset Sinema tertangkap sebagai JPEG 3 KB yang sama.
+const fpsMin = String(job.engine) === 'enrai' ? 30 : 12;
+const fps = Math.max(fpsMin, Math.min(120, Number(job.fps) || 30));
 const width = Number(job.width) || 720;
 const height = Number(job.height) || 1280;
 const duration = Math.max(1, Number(job.duration) || 15);
@@ -452,7 +445,7 @@ if (engine === 'lytune') {
 } else if (engine === 'enrai') {
   await copyDir(path.join(ENGINES, 'enrai'), serveDir);
   fs.mkdirSync(path.join(serveDir, 'assets'), { recursive: true });
-  fs.writeFileSync(path.join(serveDir, 'choreography.js'), buildEnraiChoreography({ ...job, width, height, duration }));
+  fs.writeFileSync(path.join(serveDir, 'choreography.js'), buildEnraiChoreography({ ...job, fps, width, height, duration }));
   fs.writeFileSync(path.join(serveDir, 'assets', 'edit_envelopes.json'), JSON.stringify(buildEnvelopes({ duration, fps })));
   if (job.audio && fs.existsSync(job.audio)) fs.copyFileSync(job.audio, path.join(serveDir, 'assets', 'edit.mp3'));
   const res = await renderFrames({

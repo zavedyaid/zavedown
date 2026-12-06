@@ -668,10 +668,14 @@ async function handle(req, res, url) {
       const lang = options.length ? await detectLang(file) : null;
       const chosen = pickCaption(options, body.lang || lang);
       let lines = [], source = 'none', captionLang = null;
+      // Bahasa yang benar-benar dipakai lirik ini. `lang` di atas hanya tebakan
+      // untuk memilih caption; whisper bisa menebak 'ja' padahal lagunya
+      // Indonesia, jadi jangan laporkan tebakan itu sebagai hasil.
+      let usedLang = null;
       let lyricsWindow = null;
       if (chosen) {
         try { lines = await fetchCaption(chosen.url); } catch { lines = []; }
-        if (lines.length) { source = chosen.manual ? 'caption' : 'auto-caption'; captionLang = chosen.lang; }
+        if (lines.length) { source = chosen.manual ? 'caption' : 'auto-caption'; captionLang = chosen.lang; usedLang = chosen.lang; }
       }
       if (!lines.length && body.transcribe !== false) {
         const total = Number(info.duration) || 0;
@@ -687,12 +691,14 @@ async function handle(req, res, url) {
         if (cached && Array.isArray(cached.lines) && cached.lines.length) {
           lines = cached.lines;
           captionLang = cached.language || null;
+          usedLang = captionLang;
           source = 'cache';
         } else {
           const t = await transcribe(file, { start: winStart, duration: Math.min(winLen, Math.max(5, total - winStart)), lang: body.lang || '' });
           // whisper mengembalikan waktu relatif ke awal jendela -> geser ke waktu lagu
           lines = (t.lines || []).map((l) => ({ t: Math.round((Number(l.t) + winStart) * 100) / 100, text: String(l.text) }));
           captionLang = t.language || null;
+          usedLang = captionLang;
           source = lines.length ? 'whisper' : 'none';
           if (lines.length) {
             try {
@@ -711,7 +717,7 @@ async function handle(req, res, url) {
         audio: id,
         title: String(meta.title || '').slice(0, 120),
         duration: Math.round(info.duration * 100) / 100,
-        lines, source, captionLang, language: lang, lyricsWindow,
+        lines, source, captionLang, language: usedLang || lang, lyricsWindow,
         captions: options.map((o) => ({ lang: o.lang, manual: o.manual })),
         bytes: fs.statSync(file).size,
         stream: '/lyricstyle/api/audio?id=' + id,
