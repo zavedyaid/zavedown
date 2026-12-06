@@ -13,6 +13,7 @@ Keluaran (stdout, JSON):
 """
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -27,7 +28,15 @@ MODEL = os.environ.get("WHISPER_MODEL", "small")
 CACHE = os.environ.get("WHISPER_CACHE", "/root/.cache/huggingface/hub")
 MAX_SECONDS = float(os.environ.get("WHISPER_MAX_SECONDS", "300"))
 MAX_CHARS = 42
-PAUSE = 0.75
+MIN_CHARS = 12
+PAUSE = 1.1
+
+
+def scrub(text: str) -> str:
+    """Buang penanda musik `[Music]`, `♪`, dan spasi ganda."""
+    t = re.sub(r"\[[^\]]*\]", " ", text)
+    t = re.sub(r"[♪♫]", " ", t)
+    return re.sub(r"\s+", " ", t).strip()
 
 
 def decode(path: str, start: float, duration: float | None):
@@ -65,19 +74,39 @@ def group(words):
     lines = []
     cur = None
     for i, w in enumerate(words):
-        if cur is None:
-            cur = {"t": w["t"], "text": w["w"].strip()}
+        if cur is not None:
+            cand = scrub(join(cur["text"], w["w"]))
+            if len(cand) > MAX_CHARS:  # jangan sampai baris kelebihan 42 karakter
+                text = scrub(cur["text"])
+                if text:
+                    lines.append({"t": round(cur["t"], 2), "text": text})
+                cur = {"t": w["t"], "text": w["w"].strip()}
+            else:
+                cur["text"] = join(cur["text"], w["w"])
         else:
-            cur["text"] = join(cur["text"], w["w"])
+            cur = {"t": w["t"], "text": w["w"].strip()}
         nxt = words[i + 1] if i + 1 < len(words) else None
         gap = (nxt["t"] - w["t"]) if nxt else 99.0
-        text = cur["text"].strip()
-        if (nxt is None or gap > PAUSE or len(text) > MAX_CHARS
-                or (len(text) > 16 and text[-1] in ".,!?")):
-            if text:
+        text = scrub(cur["text"])
+        if nxt is None or gap > PAUSE or (len(text) > 16 and text[-1] in ".,!?"):
+            if text and (not lines or lines[-1]["text"] != text):
                 lines.append({"t": round(cur["t"], 2), "text": text})
             cur = None
-    return lines
+    # rapikan: nyanyian sering memecah baris jadi "We're" + "no strangers to love";
+    # potongan pendek digabung ke baris berikutnya selama jedanya dekat.
+    merged = []
+    i = 0
+    while i < len(lines):
+        ln = dict(lines[i])
+        while (len(ln["text"]) < MIN_CHARS and i + 1 < len(lines)
+               and lines[i + 1]["t"] - ln["t"] < 3.0
+               and len(ln["text"]) + 1 + len(lines[i + 1]["text"]) <= MAX_CHARS):
+            i += 1
+            ln["text"] = (ln["text"] + " " + lines[i]["text"]).strip()
+        if not merged or merged[-1]["text"] != ln["text"]:
+            merged.append(ln)
+        i += 1
+    return merged
 
 
 def main():
@@ -113,11 +142,15 @@ def main():
         print(json.dumps({"error": "audio terlalu pendek"}))
         return 2
     model = WhisperModel(MODEL, device="cpu", compute_type="int8", download_root=CACHE)
+    # vad_filter WAJIB mati: silero VAD menganggap suara nyanyi sebagai bukan
+    # ucapan, jadi 30 detik lagu menghasilkan 0 baris tanpa error apa pun.
+    # `no_speech_threshold` juga jangan dipakai sebagai filter: segmen bernyanyi
+    # tetap dilaporkan dengan no_speech_prob ~0.9, jadi memfilternya = kosong.
     segments, info = model.transcribe(
         audio,
         language=lang,
         beam_size=1,
-        vad_filter=True,
+        vad_filter=False,
         condition_on_previous_text=False,
         word_timestamps=True,
     )
@@ -129,7 +162,11 @@ def main():
                 continue
             words.append({"t": float(w.start), "w": text})
     if not words:
-        lines = [{"t": float(s.start), "text": str(s.text or "").strip()} for s in segments if str(s.text or "").strip()]
+        lines = []
+        for s in segments:
+            text = scrub(str(s.text or ""))
+            if text:
+                lines.append({"t": float(s.start), "text": text})
     else:
         lines = group(words)
     print(json.dumps({
