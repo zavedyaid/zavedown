@@ -28,6 +28,7 @@ const path = require('node:path');
 const { Readable } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
 const statushd = require('./statushd');
+const ampreset = require('./ampreset');
 const lyricstyle = require('./lyricstyle');
 const pinterest = require('./pinterest');
 const instagram = require('./instagram');
@@ -316,6 +317,9 @@ async function handle(req, res) {
   // Status HD (upload → render → kode buat bot) punya route + method sendiri
   // (POST body besar), jadi dicek sebelum filter GET/HEAD di bawah.
   if (await statushd.handle(req, res, url)) return;
+
+  // Render Preset AM: katalog preset gaya Alight Motion + render ffmpeg.
+  if (await ampreset.handle(req, res, url)) return;
 
   // Studio Lirik v2: katalog style + proxy render (lihat lyricstyle.js).
   if (await lyricstyle.handle(req, res, url)) return;

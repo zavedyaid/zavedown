@@ -30,6 +30,7 @@ import 'bulk_rename_screen.dart';
 import 'compressor_screen.dart';
 import 'converter_screen.dart';
 import 'gallery_cleaner_screen.dart';
+import 'am_preset_screen.dart';
 import 'lyric_studio_screen.dart';
 import 'gallery_screen.dart';
 import 'gif_screen.dart';
@@ -376,6 +377,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   void _openSlideStudio() => Navigator.of(context)
       .push(zavRoute(SlideStudioScreen(history: widget.history)));
 
+  /// Preset AM: tempel efek gaya Alight Motion ke video, dirender di server.
+  void _openAmPreset() {
+    Navigator.of(context).push(zavRoute(const AmPresetScreen()));
+  }
+
   /// Studio Lirik: pilih lagu + lirik, render MP4 di server (90 variant).
   void _openLyricStudio() {
     Navigator.of(context).push(zavRoute(const LyricStudioScreen()));
@@ -648,6 +654,17 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                               'sinematik, dirender di server.',
                           onTap: _openLyricStudio,
                           color: const Color(0xFF7A5AF8),
+                        ),
+                        const SizedBox(height: 10),
+                        _toolCard(
+                          dark,
+                          badge: 'AM',
+                          title: 'PRESET AM',
+                          subtitle:
+                              'Tempel efek gaya Alight Motion ke videomu — zoom '
+                              'punch, shake, glitch, VHS. Resolusi tetap.',
+                          onTap: _openAmPreset,
+                          color: const Color(0xFFF02719),
                         ),
                         const SizedBox(height: 10),
                         _toolCard(

@@ -37,6 +37,12 @@ const kLyricStyleApi = String.fromEnvironment(
   defaultValue: 'https://zavedown.zavedya.id/lyricstyle',
 );
 
+/// Render Preset AM: katalog preset gaya Alight Motion (server/ampreset.js).
+const kAmPresetApi = String.fromEnvironment(
+  'AM_PRESET_API',
+  defaultValue: 'https://zavedown.zavedya.id/ampreset',
+);
+
 /// Situs + mirror ZaveDown (server/ di port 3500). Dipakai untuk cek update dan
 /// cadangan pencarian: halaman redux Pinterest (~1,4 MB) dipangkas di server
 /// jadi JSON kecil, karena di jaringan seluler request 1,4 MB sering timeout
