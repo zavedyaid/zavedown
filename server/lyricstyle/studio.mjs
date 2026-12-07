@@ -112,7 +112,10 @@ const PALETTE_ONE_DARK = {
 function buildEnraiChoreography(job) {
   const preset = ENRAI_PRESETS[job.preset] || ENRAI_PRESETS.cinematic;
   const duration = Math.max(2, Number(job.duration) || 30);
-  const fps = Math.max(12, Math.min(30, Number(job.fps) || 30));
+  // fps choreography = fps render (30/60/120): dt spring kamera = 1/META.fps,
+  // jadi kalau di-clamp ke 30 sementara render 60/120, gerak kamera Kedut
+  // (satu state simpan dipakai 2-4 frame) dan impulse beat salah peta.
+  const fps = Math.max(12, Math.min(120, Number(job.fps) || 30));
   const title = job.title || 'lirik';
   const artist = job.artist || 'ZaveDyaID';
   const author = 'ZaveDyaID';
@@ -183,11 +186,13 @@ function buildEnraiChoreography(job) {
     const r2 = seed[(k + 5) % seed.length] / 255;
     shots.push({
       t: Math.round(t * 100) / 100,
-      dist: Math.round(240 + r * 380),
+      // Rentang dist/fov dipersempit biar perpindahan antar shot jadi drift
+      // lembut, bukan zoom in/out cepat yang kayak ngeloop (dulu 240-620).
+      dist: Math.round(280 + r * 200),
       yaw: Math.round((r2 * 1.0 - 0.5) * 100) / 100,
       pitch: Math.round((r * 0.5 - 0.25) * 100) / 100,
       roll: Math.round((r2 * 0.3 - 0.15) * 100) / 100,
-      fov: Math.round(34 + r2 * 16),
+      fov: Math.round(38 + r2 * 10),
       trackX: Math.round((0.25 + r * 0.7) * 100) / 100,
       panBiasX: Math.round((r2 - 0.5) * 24),
       panBiasY: Math.round((r - 0.5) * 18),
@@ -227,7 +232,9 @@ export const LINES = ${JSON.stringify(out, null, 1)};
 }
 
 function buildEnvelopes(job) {
-  const fps = Math.max(12, Math.min(30, Number(job.fps) || 30));
+  // Sama seperti choreography: panjang array envelope harus = duration * fps
+  // render, karena engine meng-indeks kick/vocal dengan nomor frame (f).
+  const fps = Math.max(12, Math.min(120, Number(job.fps) || 30));
   const n = Math.max(120, Math.round((job.duration || 30) * fps));
   const beat = 60 / 120;
   const kick = [];

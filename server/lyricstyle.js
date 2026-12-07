@@ -980,8 +980,9 @@ async function handle(req, res, url) {
       artist: String(body.artist || 'ZaveDown').slice(0, 40),
       state: 'queued', createdAt: Date.now(),
     };
-    // Sinema 3D tanpa GPU: 1080p / 120fps terlalu mahal, kunci di 720p30.
-    if (engine === 'sinema') { job.w = 720; job.h = 1280; job.fps = Math.min(job.fps, 30); }
+    // Kualitas + fps sekarang bisa dipilih untuk semua engine termasuk sinema
+    // (dulu sinema dipaksa 720p30). Render makin mahal di resolusi/fps tinggi,
+    // tapi itu pilihan user; tinggi selalu 16:9 dari lebar.
     job.h = Math.round(job.w * 16 / 9);
     const audioPath = audioOf(String(body.audio || ''));
     if (body.audio && !audioPath) { json(res, 400, { error: 'audio tidak dikenal' }); return true; }

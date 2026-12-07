@@ -1510,8 +1510,9 @@ class _LyricStudioScreenState extends State<LyricStudioScreen> {
   );
 
   Widget _qualityRow(Color line, Color sub) {
-    // Sinema 3D tanpa GPU: 720p30 saja, jadi pilihan lain dikunci.
-    final isCinema = _engine?.isEnrai ?? false;
+    // Kualitas + fps bisa dipilih untuk semua engine termasuk sinema 3D
+    // (dulu sinema dikunci 720p30). Resolusi/fps lebih tinggi = render lebih
+    // mahal, tapi itu pilihan user; tinggi tetap 16:9 dari lebar.
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -1530,7 +1531,7 @@ class _LyricStudioScreenState extends State<LyricStudioScreen> {
                 for (final q in _options.quality)
                   DropdownMenuItem(value: q.value, child: Text(q.label)),
               ],
-              onChanged: _busy || isCinema
+              onChanged: _busy
                   ? null
                   : (v) => setState(() => _quality = v ?? _quality),
             ),
@@ -1543,22 +1544,15 @@ class _LyricStudioScreenState extends State<LyricStudioScreen> {
             line,
             sub,
             DropdownButton<int>(
-              value: isCinema ? _options.fps.first : _fps,
+              value: _fps,
               underline: const SizedBox.shrink(),
               isDense: true,
               style: TextStyle(fontSize: 13, color: line),
-              items: isCinema
-                  ? [
-                      DropdownMenuItem(
-                        value: _options.fps.first,
-                        child: Text('${_options.fps.first}'),
-                      ),
-                    ]
-                  : [
-                      for (final f in _options.fps)
-                        DropdownMenuItem(value: f, child: Text('$f')),
-                    ],
-              onChanged: _busy || isCinema
+              items: [
+                for (final f in _options.fps)
+                  DropdownMenuItem(value: f, child: Text('$f')),
+              ],
+              onChanged: _busy
                   ? null
                   : (v) => setState(() => _fps = v ?? _fps),
             ),
