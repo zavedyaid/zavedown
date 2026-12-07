@@ -34,19 +34,65 @@ const MAX_SECONDS = Number(process.env.STATUSDH_MAX_SECONDS || 300);
 const MAX_BYTES = Number(process.env.STATUSDH_MAX_BYTES || 90 * 1024 * 1024);
 const PREFIX = '/statushd';
 
+/*
+ * "1080p"/"720p" = sisi PENDEK (standar definisi), jadi video portrait
+ * 1080×1920 tetap 1080p — dulu pakai scale=-2:1080 yang bikin video portrait
+ * turun jadi 608×1080 (pecah). Upscale tidak dipaksa: min() bikin sumber yang
+ * sudah kecil dibiarkan, cuma fps-nya yang dinaikkan.
+ */
 const QUALITIES = {
-  '1080p60': { height: 1080, fps: 60, label: '1080p 60fps' },
-  '720p60': { height: 720, fps: 60, label: '720p 60fps' },
+  '1080p60': { side: 1080, fps: 60, crf: 23, maxrate: '5M', label: '1080p 60fps' },
+  '720p60': { side: 720, fps: 60, crf: 22, maxrate: '3M', label: '720p 60fps' },
   // HD enhancer (menu "HD" di app): upscale 2x, frame rate & rasio tetap.
   hd2x: {
     label: 'HD 2×',
     maxSide: 2560,
+    crf: 23,
+    maxrate: '8M',
     filter:
       "scale=w='if(gte(iw,ih),min(iw*2,2560),-2)':h='if(gte(iw,ih),-2,min(ih*2,2560))':flags=lanczos," +
       'hqdn3d=1:0.8:6:6,unsharp=5:5:0.8:5:5:0.4,' +
       'eq=contrast=1.06:saturation=1.10:brightness=0.02',
   },
 };
+
+const scaleFilter = (side) =>
+  `scale=w='if(gte(iw,ih),-2,min(iw,${side}))':h='if(gte(iw,ih),min(ih,${side}),-2)':flags=lanczos`;
+
+/*
+ * Upload dari app bisa bawa AAC yang channel layout-nya berubah jadi
+ * "2 channels (LFE+LFE2)" di frame-frame terakhir (MediaMuxer nyalin sampel DASH
+ * apa adanya). Resampler ffmpeg nolak layout itu, dan render mati di ~92% dengan
+ * "Error while processing the decoded data for stream #0:1". Deteksi titik
+ * rusaknya, lalu potong audionya sedikit sebelum titik itu.
+ */
+async function audioTailBreak(file) {
+  try {
+    const { stdout } = await execFileAsync(
+      'ffprobe',
+      [
+        '-v', 'error', '-select_streams', 'a:0', '-show_frames',
+        '-show_entries', 'frame=pts_time,pkt_dts_time,channel_layout',
+        '-of', 'json', file,
+      ],
+      { maxBuffer: 32 * 1024 * 1024 },
+    );
+    /*
+     * Pakai JSON, bukan csv=p=0: di build ffmpeg ini pts_time frame AAC sering
+     * kosong dan kolom kosong ikut dibuang, jadi parsing posisional meleset.
+     * pkt_dts_time selalu ada dan cukup akurat untuk titik potong.
+     */
+    const frames = JSON.parse(stdout).frames || [];
+    for (const f of frames) {
+      if (!/lfe|unknown/i.test(String(f.channel_layout || ''))) continue;
+      const t = Number(f.pts_time || f.pkt_dts_time);
+      if (Number.isFinite(t) && t > 1) return t;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
 
 /** Nomor WhatsApp bot yang mengirim hasil render balik ke chat. */
 const WA_NUMBER = process.env.STATUSDH_WA || '84899084251';
@@ -180,7 +226,7 @@ function streamFile(req, res, file, { download = false } = {}) {
   fs.createReadStream(file).pipe(res);
 }
 
-function render(code, dir, quality, meta) {
+async function render(code, dir, quality, meta) {
   const spec = QUALITIES[quality];
   const input = path.join(dir, 'source.mp4');
   const output = outFileFor(dir, quality);
@@ -195,28 +241,50 @@ function render(code, dir, quality, meta) {
   jobs.set(code, state);
   writeJson(path.join(dir, 'render.json'), state);
 
-  return new Promise((resolve) => {
-    const filter =
-      spec.filter ||
-      (`scale=-2:${spec.height}:flags=lanczos,` +
-        'hqdn3d=1:0.8:6:6,unsharp=5:5:0.8:5:5:0.4,' +
-        `fps=${spec.fps}`);
+  // Audio rusak di ekor → potong sedikit sebelum titik rusaknya (lihat audioTailBreak).
+  const breakAt = meta.audio ? await audioTailBreak(input) : null;
+  const limit = breakAt === null ? 0 : Math.max(0, breakAt - 0.2);
+  const hasAudio = !!meta.audio && (breakAt === null || limit >= 1);
+  if (breakAt !== null) {
+    log('audio tail rusak di', breakAt.toFixed(2), 's →', hasAudio ? `potong di ${limit.toFixed(2)}s` : 'buang audio');
+  }
 
+  let vf = spec.filter;
+  if (!vf) {
+    const srcShort = Math.min(Number(meta.width) || 0, Number(meta.height) || 0);
+    const parts = [scaleFilter(spec.side), 'hqdn3d=1:0.8:6:6'];
+    if (srcShort > spec.side) parts.push('unsharp=5:5:0.6:5:5:0.3');
+    parts.push(`fps=${spec.fps}`);
+    vf = parts.join(',');
+  }
+
+  const maxKbps = parseInt(spec.maxrate, 10) || 5;
+
+  return new Promise((resolve) => {
     const args = [
       '-y', '-hide_banner', '-nostdin', '-loglevel', 'error',
       '-i', input,
-      '-map', '0:v:0', '-map', '0:a:0?',
-      '-vf', filter,
-      '-c:v', 'libx264', '-preset', 'medium', '-crf', '19', '-pix_fmt', 'yuv420p',
-      '-c:a', 'aac', '-b:a', '192k',
-      '-movflags', '+faststart',
-      '-progress', 'pipe:1', '-nostats',
-      temp,
+      '-map', '0:v:0',
     ];
+    if (hasAudio) {
+      args.push('-map', '0:a:0', '-af', 'aformat=channel_layouts=stereo');
+    } else {
+      args.push('-an');
+    }
+    args.push(
+      '-vf', vf,
+      '-c:v', 'libx264', '-preset', 'medium', '-crf', String(spec.crf || 23),
+      '-maxrate', spec.maxrate, '-bufsize', `${maxKbps * 2}M`,
+      '-pix_fmt', 'yuv420p',
+    );
+    if (hasAudio) args.push('-c:a', 'aac', '-b:a', '160k', '-ar', '48000', '-ac', '2');
+    if (limit > 0) args.push('-t', limit.toFixed(3));
+    args.push('-movflags', '+faststart', '-progress', 'pipe:1', '-nostats', temp);
 
     const child = spawn('ffmpeg', args, { stdio: ['ignore', 'pipe', 'pipe'] });
     let stderr = '';
-    const durationUs = Math.max(1, Math.round((meta.duration || 0) * 1_000_000));
+    const total = Math.min(Number(meta.duration) || 0, limit > 0 ? limit : Infinity) || 1;
+    const durationUs = Math.max(1, Math.round(total * 1_000_000));
 
     child.stdout.on('data', (chunk) => {
       for (const line of String(chunk).split('\n')) {
@@ -586,4 +654,4 @@ async function handle(req, res, url) {
   }
 }
 
-module.exports = { handle, SPOOL };
+module.exports = { handle, SPOOL, render, audioTailBreak };
