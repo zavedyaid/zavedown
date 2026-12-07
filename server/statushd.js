@@ -35,14 +35,20 @@ const MAX_BYTES = Number(process.env.STATUSDH_MAX_BYTES || 90 * 1024 * 1024);
 const PREFIX = '/statushd';
 
 /*
- * "1080p"/"720p" = sisi PENDEK (standar definisi), jadi video portrait
- * 1080×1920 tetap 1080p — dulu pakai scale=-2:1080 yang bikin video portrait
- * turun jadi 608×1080 (pecah). Upscale tidak dipaksa: min() bikin sumber yang
- * sudah kecil dibiarkan, cuma fps-nya yang dinaikkan.
+ * Prioritas: kualitas. Tidak ada downscale paksa — "1080p"/"720p" = sisi
+ * pendek, dan min() bikin sumber yang sudah lebih kecil dibiarkan. Kalau sumber
+ * sudah pas (tidak perlu di-scale & fps-nya sudah sesuai), video di-stream copy
+ * alias nol re-encode = nol penurunan kualitas. Kalau memang harus di-scale,
+ * pakai crf 18 tanpa denoise/penajaman; maxrate cuma plafon pengaman.
  */
 const QUALITIES = {
-  '1080p60': { side: 1080, fps: 60, crf: 23, maxrate: '5M', label: '1080p 60fps' },
-  '720p60': { side: 720, fps: 60, crf: 22, maxrate: '3M', label: '720p 60fps' },
+  /*
+   * maxrate cuma dipakai kalau video memang harus di-re-encode (sumber lebih
+   * besar dari target). Nilainya sengaja di atas bitrate sumber pada umumnya
+   * supaya tidak ada detail yang dibuang — ini plafon, bukan target.
+   */
+  '1080p60': { side: 1080, fps: 60, crf: 18, maxrate: '12M', label: '1080p 60fps' },
+  '720p60': { side: 720, fps: 60, crf: 18, maxrate: '6M', label: '720p 60fps' },
   // HD enhancer (menu "HD" di app): upscale 2x, frame rate & rasio tetap.
   hd2x: {
     label: 'HD 2×',
@@ -249,16 +255,24 @@ async function render(code, dir, quality, meta) {
     log('audio tail rusak di', breakAt.toFixed(2), 's →', hasAudio ? `potong di ${limit.toFixed(2)}s` : 'buang audio');
   }
 
+  const maxKbps = parseInt(spec.maxrate, 10) || 5;
+  /*
+   * Sumber sudah 1080p60 dan target juga 1080p60? Tidak ada yang perlu diubah
+   * selain audionya → video di-copy apa adanya (bitrate, detail, warna utuh,
+   * render cepat). Re-encode hanya kalau memang harus scale atau ubah fps.
+   */
+  const srcShort = Math.min(Number(meta.width) || 0, Number(meta.height) || 0);
+  const srcFps = Number(meta.fps) || 0;
+  const copyVideo =
+    !spec.filter && srcShort > 0 && srcShort <= spec.side &&
+    Math.abs(srcFps - spec.fps) < 1;
+
   let vf = spec.filter;
-  if (!vf) {
-    const srcShort = Math.min(Number(meta.width) || 0, Number(meta.height) || 0);
-    const parts = [scaleFilter(spec.side), 'hqdn3d=1:0.8:6:6'];
-    if (srcShort > spec.side) parts.push('unsharp=5:5:0.6:5:5:0.3');
+  if (!vf && !copyVideo) {
+    const parts = [scaleFilter(spec.side)];
     parts.push(`fps=${spec.fps}`);
     vf = parts.join(',');
   }
-
-  const maxKbps = parseInt(spec.maxrate, 10) || 5;
 
   return new Promise((resolve) => {
     const args = [
@@ -271,13 +285,19 @@ async function render(code, dir, quality, meta) {
     } else {
       args.push('-an');
     }
-    args.push(
-      '-vf', vf,
-      '-c:v', 'libx264', '-preset', 'medium', '-crf', String(spec.crf || 23),
-      '-maxrate', spec.maxrate, '-bufsize', `${maxKbps * 2}M`,
-      '-pix_fmt', 'yuv420p',
-    );
-    if (hasAudio) args.push('-c:a', 'aac', '-b:a', '160k', '-ar', '48000', '-ac', '2');
+    if (copyVideo) {
+      args.push('-c:v', 'copy');
+    } else {
+      args.push(
+        '-vf', vf,
+        '-c:v', 'libx264', '-preset', 'medium', '-crf', String(spec.crf || 17),
+      );
+      if (spec.maxrate) {
+        args.push('-maxrate', spec.maxrate, '-bufsize', `${maxKbps * 2}M`);
+      }
+      args.push('-pix_fmt', 'yuv420p');
+    }
+    if (hasAudio) args.push('-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-ac', '2');
     if (limit > 0) args.push('-t', limit.toFixed(3));
     args.push('-movflags', '+faststart', '-progress', 'pipe:1', '-nostats', temp);
 
