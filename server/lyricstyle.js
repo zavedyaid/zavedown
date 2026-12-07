@@ -481,6 +481,9 @@ function previewKey(engine, variant, theme) {
 
 async function buildPreview(engine, variant, theme) {
   const eng = canonEngine(engine);
+  // Id gaya yang tidak ada jangan dirender: dulu id asal-asalan tetap
+  // menghasilkan thumbnail (gaya bawaan) dan menutupi salah ketik.
+  if (eng === 'sinema' && !CINEMATIC_IDS.has(String(variant))) return null;
   const key = previewKey(eng, variant, theme);
   const file = path.join(PREVIEWS, key + '.jpg');
   if (fs.existsSync(file)) return file;
