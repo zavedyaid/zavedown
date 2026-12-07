@@ -156,7 +156,7 @@ function buildEnraiChoreography(job) {
   ] });
 
   const starts = [];
-  const LINE_MAX = 26;   // karakter lirik per baris editor (lihat catatan di bawah)
+  const LINE_MAX = 16;   // karakter lirik per baris editor: 16 char = 144 world unit, muat di 9:16 pada dist 620
   const chunkText = (s) => {
     const words = String(s).split(/\s+/).filter(Boolean);
     const outChunks = [];
@@ -208,13 +208,23 @@ function buildEnraiChoreography(job) {
   const seed = crypto.createHash('sha1').update(`${title}|${job.preset || 'cinematic'}`).digest();
   const curvePool = ['snapOut', 'float', 'zolly', 'whip'];
   const bold = clamp01((preset.camBold - 1) / 0.7);          // 0 = kalem, 1 = bold
-  const baseDist = 352 - bold * 18;
-  const distJit = 8 + bold * 10;
+  // Jarak kamera: jendela editor 640 x 768 world unit, jadi d = 768 / (2*tan(fov/2))
+  // ≈ 1025 untuk seluruh monitor. Dipakai 960 (sedikit lebih dekat supaya baris
+  // kode masih besar di 9:16) — pada 352 (nilai lama) hanya ~1/4 atas monitor
+  // yang kelihatan: teks kepotong kanan + separuh bawah frame hitam.
+  // STUDIO_DIST hanya untuk tuning: satu frame preview per nilai, tanpa render penuh.
+  const distEnv = Number(process.env.STUDIO_DIST);
+  const baseDist = (Number.isFinite(distEnv) && distEnv > 0 ? distEnv : 620) - bold * 40;
+  const distJit = 14 + bold * 14;
+  // trackX = seberapa jauh kamera ikut kursor. Dulu 0.12-0.34: kamera ikut geser
+  // ke ujung baris panjang sehingga awal kalimat keluar frame kiri.
+  const trackEnv = Number(process.env.STUDIO_TRACK);
+  const trackBase = Number.isFinite(trackEnv) && trackEnv >= 0 ? trackEnv : 0.08;
   const yawAmp = 0.05 + bold * 0.16;
   const pitchAmp = 0.02 + bold * 0.08;
   const rollAmp = 0.012 + bold * 0.05;
   const fovBase = 41 - bold * 4;
-  const shots = [{ t: 0, dist: baseDist + 70, yaw: yawAmp * 0.8, pitch: -pitchAmp * 0.5, roll: rollAmp, fov: fovBase + 2, trackX: 0.15, panBiasX: -6, panBiasY: 6, curve: 'snapOut' }];
+  const shots = [{ t: 0, dist: baseDist + 60, yaw: yawAmp * 0.8, pitch: -pitchAmp * 0.5, roll: rollAmp, fov: fovBase + 2, trackX: 0.08, panBiasX: -6, panBiasY: 6, curve: 'snapOut' }];
   const step = Math.max(3.2, duration / Math.max(3, Math.min(10, Math.round(duration / 4.5))));
   let k = 0;
   for (let t = 0.8; t < duration - 0.2; t += step, k++) {
@@ -227,13 +237,13 @@ function buildEnraiChoreography(job) {
       pitch: Math.round((r * 2 - 1) * pitchAmp * 100) / 100,
       roll: Math.round((r2 * 2 - 1) * rollAmp * 100) / 100,
       fov: Math.round(fovBase + r2 * 3),
-      trackX: Math.round((0.12 + r * 0.22) * 100) / 100,
+      trackX: Math.round((trackBase + r * 0.06) * 100) / 100,
       panBiasX: Math.round((r2 - 0.5) * 10),
       panBiasY: Math.round((r - 0.5) * 8),
       curve: curvePool[k % curvePool.length],
     });
   }
-  shots.push({ t: duration, dist: baseDist + 60, yaw: -yawAmp * 0.7, pitch: pitchAmp * 0.4, roll: -rollAmp * 0.6, fov: fovBase + 2, trackX: 0.15, panBiasX: -4, panBiasY: 4, curve: 'float' });
+  shots.push({ t: duration, dist: baseDist + 60, yaw: -yawAmp * 0.7, pitch: pitchAmp * 0.4, roll: -rollAmp * 0.6, fov: fovBase + 2, trackX: 0.08, panBiasX: -4, panBiasY: 4, curve: 'float' });
 
   const impacts = starts.slice(0, 12).map((t, i) => ({ t: Math.max(0.25, t), s: Math.round((0.85 + (i % 3) * 0.15) * 100) / 100 }));
 
