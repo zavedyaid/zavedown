@@ -171,14 +171,14 @@ function buildEnraiChoreography(job) {
   // 940 = seluruh monitor (IDE 640x768 + bezel) masuk frame 9:16 dengan margin;
   // nilai lama 620 memotong sisi kanan monitor dan separuh bawah kosong.
   const distEnv = Number(process.env.STUDIO_DIST);
-  const baseDist = (Number.isFinite(distEnv) && distEnv > 0 ? distEnv : 880) - motion * 40;
+  const baseDist = (Number.isFinite(distEnv) && distEnv > 0 ? distEnv : 780) - motion * 30;
   const distJit = 14 + motion * 14;
   // trackX = seberapa jauh kamera ikut kursor. Dulu 0.12-0.34: kamera ikut geser
   // ke ujung baris panjang sehingga awal kalimat keluar frame kiri.
   const trackEnv = Number(process.env.STUDIO_TRACK);
-  const trackBase = Number.isFinite(trackEnv) && trackEnv >= 0 ? trackEnv : 0.08;
-  const yawAmp = 0.10 + motion * 0.12;
-  const pitchAmp = 0.035 + motion * 0.07;
+  const trackBase = Number.isFinite(trackEnv) && trackEnv >= 0 ? trackEnv : 0.05;
+  const yawAmp = 0.16 + motion * 0.10;
+  const pitchAmp = 0.05 + motion * 0.05;
   const rollAmp = 0.012 + motion * 0.05;
   const fovBase = 41 - motion * 4;
   const shots = [{ t: 0, dist: baseDist + 60, yaw: yawAmp * 0.8, pitch: -pitchAmp * 0.5, roll: rollAmp, fov: fovBase + 2, trackX: 0.08, panBiasX: -6, panBiasY: 6, curve: 'snapOut' }];
@@ -194,9 +194,9 @@ function buildEnraiChoreography(job) {
       pitch: Math.round((r * 2 - 1) * pitchAmp * 100) / 100,
       roll: Math.round((r2 * 2 - 1) * rollAmp * 100) / 100,
       fov: Math.round(fovBase + r2 * 3),
-      trackX: Math.round((trackBase + r * 0.06) * 100) / 100,
-      panBiasX: Math.round((r2 - 0.5) * 10),
-      panBiasY: Math.round((r - 0.5) * 8),
+      trackX: Math.round((trackBase + r * 0.04) * 100) / 100,
+      panBiasX: Math.round((r2 - 0.5) * 6),
+      panBiasY: Math.round((r - 0.5) * 5),
       curve: curvePool[k % curvePool.length],
     });
   }
