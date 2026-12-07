@@ -89,7 +89,7 @@ async function audioTailBreak(file) {
      */
     const frames = JSON.parse(stdout).frames || [];
     for (const f of frames) {
-      if (!/lfe|unknown/i.test(String(f.channel_layout || ''))) continue;
+      if (!/lfe|unknown|sl\+sr|sr\+sl/i.test(String(f.channel_layout || ''))) continue;
       const t = Number(f.pts_time || f.pkt_dts_time);
       if (Number.isFinite(t) && t > 1) return t;
     }
@@ -247,13 +247,43 @@ async function render(code, dir, quality, meta) {
   jobs.set(code, state);
   writeJson(path.join(dir, 'render.json'), state);
 
-  // Audio rusak di ekor → potong sedikit sebelum titik rusaknya (lihat audioTailBreak).
+  // Audio rusak di ekor → jangan decode lewat frame pertama yang layout-nya tidak valid.
   const breakAt = meta.audio ? await audioTailBreak(input) : null;
   const limit = breakAt === null ? 0 : Math.max(0, breakAt - 0.2);
   const hasAudio = !!meta.audio && (breakAt === null || limit >= 1);
   if (breakAt !== null) {
-    log('audio tail rusak di', breakAt.toFixed(2), 's →', hasAudio ? `potong di ${limit.toFixed(2)}s` : 'buang audio');
+    log('audio frame tidak didukung mulai', breakAt.toFixed(2), 's → encode ulang audio sampai', limit.toFixed(2), 's');
   }
+
+  /*
+   * Stream-copy input dapat membawa packet AAC rusak melewati -t dan tetap
+   * memicu decode error. Untuk sumber ber-layout AAC aneh, siapkan audio WAV
+   * stereo dari rentang sehat saja; render kemudian memakai WAV ini dan tidak
+   * pernah membaca frame audio rusak. Video tetap di-decode utuh.
+   */
+  let audioInput = input;
+  let audioMap = '0:a:0';
+  let audioFilter = 'aformat=channel_layouts=stereo';
+  let audioTemp = null;
+  if (hasAudio && breakAt !== null) {
+    audioTemp = path.join(dir, `audio-${quality}.wav`);
+    try {
+      await execFileAsync('ffmpeg', [
+        '-y', '-hide_banner', '-nostdin', '-loglevel', 'error',
+        '-i', input, '-map', '0:a:0', '-t', limit.toFixed(3),
+        '-af', 'aformat=channel_layouts=stereo', '-ar', '48000', '-ac', '2',
+        '-c:a', 'pcm_s16le', audioTemp,
+      ], { timeout: 120000, maxBuffer: 1024 * 1024 });
+      audioInput = audioTemp;
+      audioMap = '1:a:0';
+      audioFilter = null;
+    } catch (error) {
+      log('gagal sanitasi audio', error.message);
+      try { fs.rmSync(audioTemp, { force: true }); } catch {}
+      audioTemp = null;
+    }
+  }
+  const finalHasAudio = hasAudio && (!breakAt || Boolean(audioTemp));
 
   const kbpsOf = (v) => {
     const s = String(v || '').trim();
@@ -290,10 +320,12 @@ async function render(code, dir, quality, meta) {
     const args = [
       '-y', '-hide_banner', '-nostdin', '-loglevel', 'error',
       '-i', input,
-      '-map', '0:v:0',
     ];
-    if (hasAudio) {
-      args.push('-map', '0:a:0', '-af', 'aformat=channel_layouts=stereo');
+    if (audioInput !== input) args.push('-i', audioInput);
+    args.push('-map', '0:v:0');
+    if (finalHasAudio) {
+      args.push('-map', audioMap);
+      if (audioFilter) args.push('-af', audioFilter);
     } else {
       args.push('-an');
     }
@@ -303,7 +335,7 @@ async function render(code, dir, quality, meta) {
       '-maxrate', `${capKbps}k`, '-bufsize', `${capKbps * 2}k`,
       '-pix_fmt', 'yuv420p',
     );
-    if (hasAudio) args.push('-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-ac', '2');
+    if (finalHasAudio) args.push('-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-ac', '2');
     if (limit > 0) args.push('-t', limit.toFixed(3));
     args.push('-movflags', '+faststart', '-progress', 'pipe:1', '-nostats', temp);
 
@@ -332,6 +364,9 @@ async function render(code, dir, quality, meta) {
     });
     child.on('close', (exit) => {
       const ok = exit === 0 && fs.existsSync(temp) && fs.statSync(temp).size > 2048;
+      if (audioTemp) {
+        try { fs.rmSync(audioTemp, { force: true }); } catch {}
+      }
       if (ok) {
         try {
           fs.renameSync(temp, output);
