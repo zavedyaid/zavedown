@@ -35,19 +35,17 @@ const MAX_BYTES = Number(process.env.STATUSDH_MAX_BYTES || 90 * 1024 * 1024);
 const PREFIX = '/statushd';
 
 /*
- * Prioritas: TIDAK menurunkan resolusi/ketajaman, tapi hasil kiriman bot tetap
- * lebih kecil dari sumbernya. "1080p"/"720p" = sisi pendek, jadi video portrait
- * 1080×1920 tetap 1080×1920 (dulu scale=-2:1080 bikin turun ke 608×1080 alias
- * pecah). Video tidak pernah di-upscale; kalau sumber sudah lebih kecil,
- * dibiarkan dan cuma fps yang disesuaikan.
+ * Prioritas: TIDAK menurunkan resolusi/ketajaman. "1080p"/"720p" = sisi pendek,
+ * jadi video portrait 1080×1906 tetap 1080×1906 (dulu scale=-2:1080 bikin turun
+ * ke 608×1080 alias pecah). Video tidak pernah di-upscale.
  *
- * Ukuran ditekan lewat efisiensi encode, bukan lewat downscale: crf 20 (mata
- * tidak bisa bedain, SSIM ±0,999 vs sumber) + plafon bitrate 80% bitrate sumber,
- * jadi file selalu lebih kecil tapi detail tetap.
+ * Kalau sumber sudah sesuai target, video di-stream copy (nol re-encode).
+ * Re-encode hanya saat scale/ubah fps: crf 18 + plafon = bitrate sumber yang
+ * diskalakan ke luas frame target, jadi detail tidak dibuang.
  */
 const QUALITIES = {
-  '1080p60': { side: 1080, fps: 60, crf: 20, maxrate: '6M', label: '1080p 60fps' },
-  '720p60': { side: 720, fps: 60, crf: 20, maxrate: '3500k', label: '720p 60fps' },
+  '1080p60': { side: 1080, fps: 60, crf: 18, maxrate: '16M', label: '1080p 60fps' },
+  '720p60': { side: 720, fps: 60, crf: 18, maxrate: '8M', label: '720p 60fps' },
   // HD enhancer (menu "HD" di app): upscale 2x, frame rate & rasio tetap.
   hd2x: {
     label: 'HD 2×',
@@ -298,16 +296,22 @@ async function render(code, dir, quality, meta) {
   }
 
   /*
-   * Plafon bitrate = 80% bitrate sumber → hasil selalu lebih kecil dari file
-   * asli, tanpa harus menurunkan resolusi. crf 20 yang jadi penentu kualitas;
-   * maxrate cuma pagar supaya ukuran tidak melonjak di adegan ramai.
+   * Kalau sumber sudah pas (tidak perlu scale, fps sama) video di-stream copy:
+   * nol re-encode = nol penurunan ketajaman, byte-identik dengan sumber.
+   * Re-encode hanya kalau memang harus scale/ubah fps; itu pun crf 18 dengan
+   * plafon = bitrate sumber (bukan 80%) supaya tidak ada detail yang dibuang.
    */
-  const srcKbps = Math.round((Number(meta.videoBitRate) || 0) / 1000);
-  let capKbps = kbpsOf(spec.maxrate) || 6000;
-  if (srcKbps > 0) capKbps = Math.min(capKbps, Math.round(srcKbps * 0.8));
-
   const srcShort = Math.min(Number(meta.width) || 0, Number(meta.height) || 0);
   const srcFps = Number(meta.fps) || 0;
+
+  const srcKbps = Math.round((Number(meta.videoBitRate) || 0) / 1000);
+  // Plafon ikut luas frame: 720p dari sumber 1080p = 44% luas → 44% bitrate,
+  // jadi detail per pixel tetap setara sumber (bukan dikompres jadi pixel).
+  let capKbps = kbpsOf(spec.maxrate) || 16000;
+  if (srcKbps > 0) {
+    const ratio = srcShort > spec.side ? (spec.side / srcShort) ** 2 : 1;
+    capKbps = Math.max(2500, Math.min(capKbps, Math.round(srcKbps * ratio)));
+  }
 
   // Tidak pernah upscale; scale hanya kalau sumber lebih besar dari target.
   const parts = [];
@@ -315,6 +319,7 @@ async function render(code, dir, quality, meta) {
   else if (srcShort > spec.side) parts.push(scaleFilter(spec.side));
   if (Math.abs(srcFps - spec.fps) > 1) parts.push(`fps=${spec.fps}`);
   const vf = parts.join(',');
+  const copyVideo = !vf;
 
   return new Promise((resolve) => {
     const args = [
@@ -329,12 +334,16 @@ async function render(code, dir, quality, meta) {
     } else {
       args.push('-an');
     }
-    if (vf) args.push('-vf', vf);
-    args.push(
-      '-c:v', 'libx264', '-preset', 'medium', '-crf', String(spec.crf || 20),
-      '-maxrate', `${capKbps}k`, '-bufsize', `${capKbps * 2}k`,
-      '-pix_fmt', 'yuv420p',
-    );
+    if (copyVideo) {
+      args.push('-c:v', 'copy');
+    } else {
+      if (vf) args.push('-vf', vf);
+      args.push(
+        '-c:v', 'libx264', '-preset', 'medium', '-crf', String(spec.crf || 18),
+        '-maxrate', `${capKbps}k`, '-bufsize', `${capKbps * 2}k`,
+        '-pix_fmt', 'yuv420p',
+      );
+    }
     if (finalHasAudio) args.push('-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-ac', '2');
     if (limit > 0) args.push('-t', limit.toFixed(3));
     args.push('-movflags', '+faststart', '-progress', 'pipe:1', '-nostats', temp);
