@@ -65,7 +65,7 @@ class PromoSlide {
       title: 'STUDIO LIRIK',
       body:
           'Lagu dari HP atau link YouTube (liriknya ikut), deteksi lirik dari audio, '
-          'potong 10-60 detik, fps 30/60/120. 90 gaya x 30 tema x 8 efek.',
+          'potong 10-60 detik, fps 30/60/120. 30 gaya 3D sinematik.',
       cta: 'Bikin video',
       url: 'https://zavedown.zavedya.id/lyricstyle/',
       color: '#7A5AF8',

@@ -42,25 +42,21 @@ else {
   const engines = cat.body.engines || [];
   const byId = Object.fromEntries(engines.map((e) => [e.id, e]));
   ok('engine', engines.map((e) => `${e.id}:${e.variants.length}`).join(' '));
-  const kode = byId.kode;
-  if (!kode) bad('engine kode tidak ada');
-  else {
-    if (kode.variants.length >= 90) ok('varian kode', String(kode.variants.length));
-    else bad('varian kode kurang', String(kode.variants.length));
-    if (kode.themes.length >= 30) ok('tema kode', String(kode.themes.length));
-    else bad('tema kode kurang', String(kode.themes.length));
-    if (kode.fx.length >= 8) ok('fx kode', String(kode.fx.length));
-    else bad('fx kode kurang', String(kode.fx.length));
-  }
-  if (!byId.sinema) bad('engine sinema tidak ada');
-  if (!byId.cepat) bad('engine cepat tidak ada');
+  const sinema = byId.sinema;
+  if (!sinema) bad('engine sinema tidak ada');
+  else if (sinema.variants.length === 30) ok('gaya sinema', '30');
+  else bad('gaya sinema bukan 30', String(sinema.variants.length));
+  const cepat = byId.cepat;
+  if (!cepat) bad('engine cepat tidak ada');
+  else if (cepat.variants.length === 36) ok('gaya cepat', '36 (tidak berubah)');
+  else bad('gaya cepat berubah', String(cepat.variants.length));
 }
 
 // ── 2. thumbnail ───────────────────────────────────────────────────────────
 console.log('2. thumbnail');
 const sample = [
-  ['kode', 'vscode-cinema'],
   ['sinema', 'cinematic'],
+  ['sinema', 'tokyo-neon'],
   ['cepat', 'cream-center-glow'],
 ];
 for (const [engine, variant] of sample) {

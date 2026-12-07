@@ -1487,11 +1487,16 @@ class _LyricStudioScreenState extends State<LyricStudioScreen> {
               onPick: (id) => setState(() => _fxId = id),
             ),
           ] else if (engine.isEnrai)
-            LyricPresetCards(
-              presets: engine.variants,
+            // 30 gaya sinema: thumbnail 9:16 supaya bedanya kelihatan
+            // sebelum render (dulu cuma 3 kartu teks).
+            LyricVariantGrid(
+              variants: engine.variants,
               selected: _variantId,
+              previewUrl: (id) =>
+                  _catalogApi.previewUrl(engine.id, id, v: _previews),
               enabled: !_busy,
               onPick: _pickVariant,
+              height: 720,
             )
           else if (engine.isLite)
             LyricStyleGrid(

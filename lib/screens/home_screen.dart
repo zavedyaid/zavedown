@@ -644,8 +644,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                           badge: 'LV',
                           title: 'STUDIO LIRIK',
                           subtitle:
-                              'Lagu + lirik jadi video 9:16. 90 variant, '
-                              'dirender di server (± 2 menit untuk 60 detik).',
+                              'Lagu + lirik jadi video 9:16. 30 gaya 3D '
+                              'sinematik, dirender di server.',
                           onTap: _openLyricStudio,
                           color: const Color(0xFF7A5AF8),
                         ),

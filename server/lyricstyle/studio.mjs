@@ -1,8 +1,8 @@
 // Renderer studio lirik berbasis browser (tanpa dependensi npm).
 //
 // Memakai engine asli dari repo sumber:
-//   - lytune      : 90 variant x 30 tema x 8 FX (HTML/CSS/JS)
-//   - lyricsenrai : 3D VS Code kinetic typography (WebGL2)
+//   - lyricsenrai : 3D VS Code kinetic typography (WebGL2).
+//     Tampilannya diparameterkan lewat cinematic-presets.json (30 gaya).
 //
 // Cara kerja: satu halaman studio disajikan dari server statis kecil, lalu
 // beberapa Chrome headless (CDP) men-seek timeline dan menangkap frame JPEG.
@@ -52,60 +52,16 @@ async function copyDir(src, dst) {
   }
 }
 
-// ── manifest lytune ─────────────────────────────────────────────────────────
-function buildLytuneManifest(job) {
-  const themesPath = path.join(ENGINES, 'lytune', 'themes.json');
-  const allThemes = JSON.parse(fs.readFileSync(themesPath, 'utf8'));
-  const base = allThemes[job.theme] || allThemes[Object.keys(allThemes)[0]] || {};
-  const art = { ...base, variant: job.variant };
-  if (!art.palette) {
-    art.palette = { bg: '#070b10', surface: '#0b1118', text: '#e2e8f0', accent: '#38bdf8', secondary_accent: '#f472b6', muted: '#5c6f84' };
-  }
-  if (!art.typography) art.typography = { font_family: 'mono', size_scale: 1 };
-  if (!art.motion) art.motion = { code_language: 'ts' };
-  if (job.fx && job.fx !== 'none') art.fx = job.fx;
-  art.theme = job.theme || art.theme || 'vscode-neon-tokyo';
-
-  const total = job.duration || 60;
-  const lines = (job.lines || []).map((l, i, arr) => ({
-    start: Number(l.t) || 0,
-    end: i + 1 < arr.length ? Number(arr[i + 1].t) : total,
-    text: String(l.text || ''),
-  }));
-  const fps = Math.max(12, Math.min(120, Number(job.fps) || 30));
-  const env = [];
-  const beats = [];
-  const bpm = 120;
-  // Sampel envelope per frame (bukan 0,1 detik): efek yang memakai `energy`
-  // (gimbal-3d, beat punch) jadi halus, tidak "kedut" tiap 100 ms.
-  const envStep = 1 / fps;
-  for (let t = 0; t <= total + 1; t += envStep) {
-    const phase = (t * bpm / 60) % 1;
-    env.push({ t: Math.round(t * 1000) / 1000, e: Math.round((0.34 + 0.42 * Math.exp(-phase * 6.5)) * 1000) / 1000 });
-  }
-  for (let b = 0; b < (total * bpm) / 60; b++) beats.push(Math.round(b * (60 / bpm) * 1000) / 1000);
-
-  return {
-    track: {
-      title: job.title || 'lirik',
-      artist: job.artist || 'ZaveDyaID',
-      audio_file: 'song.mp3',
-      clip_start: 0,
-      clip_end: total,
-    },
-    lyrics: lines,
-    audio_analysis: { bpm, energy_envelope: env, beats },
-    art_direction: art,
-    fps,
-  };
-}
-
 // ── choreography lyricsenrai ────────────────────────────────────────────────
-const ENRAI_PRESETS = {
-  cinematic: { darkFx: 0, darkDesat: 0, camBold: 1.0, blurAmount: 1.4, monitorFx: 1.0, accentCol: '#f472b6' },
-  dark: { darkFx: 1, darkDesat: 0, camBold: 1.15, blurAmount: 1.5, monitorFx: 0.8, accentCol: '#8b5cf6' },
-  bold: { darkFx: 0.35, darkDesat: 0, camBold: 1.6, blurAmount: 1.25, monitorFx: 1.0, accentCol: '#f59e0b' },
-};
+const CINEMATIC_LIST = (() => {
+  const file = path.join(HERE, 'cinematic-presets.json');
+  const items = JSON.parse(fs.readFileSync(file, 'utf8'));
+  if (!Array.isArray(items) || items.length !== 30 || new Set(items.map((x) => x.id)).size !== 30) {
+    throw new Error('cinematic-presets.json harus berisi 30 gaya unik');
+  }
+  return items;
+})();
+const CINEMATIC_BY_ID = new Map(CINEMATIC_LIST.map((x) => [x.id, x]));
 
 const PALETTE_ONE_DARK = {
   kw: '#c678dd', fn: '#61afef', obj: '#e06c75', strGold: '#e5c07b', strGreen: '#98c379',
@@ -115,7 +71,7 @@ const PALETTE_ONE_DARK = {
 };
 
 function buildEnraiChoreography(job) {
-  const preset = ENRAI_PRESETS[job.preset] || ENRAI_PRESETS.cinematic;
+  const preset = CINEMATIC_BY_ID.get(String(job.preset || '')) || CINEMATIC_LIST[0];
   const duration = Math.max(2, Number(job.duration) || 30);
   // fps choreography = fps render (30/60/120): dt spring kamera = 1/META.fps,
   // jadi kalau di-clamp ke 30 sementara render 60/120, gerak kamera Kedut
@@ -135,9 +91,11 @@ function buildEnraiChoreography(job) {
     duration, totalFrames: Math.round(duration * fps), bpm: 120, beatPhase: 0,
     gitBumpAt: Math.round(duration * 0.6 * 100) / 100, errorTimes: [], clearErrorAt: 9999,
     fileIcon: 'TS', langLabel: 'TypeScript', tabIconCol: '#3178c6', tab2IconCol: '#9d174d',
-    accentCol: preset.accentCol, moodShift: [9998, 9999], flareWindow: [9996, 9997, 9998, 9999],
-    highlightWord: '', highlightAt: 9999, blurAmount: preset.blurAmount, monitorFx: preset.monitorFx,
-    darkFx: preset.darkFx, darkDesat: preset.darkDesat, camBold: preset.camBold,
+    accentCol: preset.accent, shellColor: preset.shell, screenColor: preset.screen,
+    titlebarColor: preset.titlebar, sidebarColor: preset.sidebar,
+    moodShift: [9998, 9999], flareWindow: [9996, 9997, 9998, 9999],
+    highlightWord: '', highlightAt: 9999, blurAmount: Number(preset.blur) || 1.3, monitorFx: Number(preset.monitor) || 0.8,
+    darkFx: Number(preset.dark) || 0, darkDesat: Number(preset.darkDesat) || 0, camBold: Number(preset.motion) || 1,
     scrollKeepRow: 12, seed: 2026,
   };
 
@@ -202,28 +160,27 @@ function buildEnraiChoreography(job) {
   ] });
 
   // Kamera: pola bergantian supaya tidak monoton, seed tetap per judul.
-  // Jarak dipilih supaya SELURUH monitor (IDE 640x768 world unit) masuk frame
-  // dengan margin: d ≈ 768 / (2*tan(fov/2)) ≈ 900-1000. Versi lama memakai
-  // 280-480 (macro) sehingga teks di kanan keluar frame dan separuh bawah hitam.
   const seed = crypto.createHash('sha1').update(`${title}|${job.preset || 'cinematic'}`).digest();
   const curvePool = ['snapOut', 'float', 'zolly', 'whip'];
-  const bold = clamp01((preset.camBold - 1) / 0.7);          // 0 = kalem, 1 = bold
+  const motion = clamp01((Number(preset.motion) - 0.65) / 0.95);
   // Jarak kamera: jendela editor 640 x 768 world unit, jadi d = 768 / (2*tan(fov/2))
   // ≈ 1025 untuk seluruh monitor. Dipakai 960 (sedikit lebih dekat supaya baris
   // kode masih besar di 9:16) — pada 352 (nilai lama) hanya ~1/4 atas monitor
   // yang kelihatan: teks kepotong kanan + separuh bawah frame hitam.
   // STUDIO_DIST hanya untuk tuning: satu frame preview per nilai, tanpa render penuh.
+  // 940 = seluruh monitor (IDE 640x768 + bezel) masuk frame 9:16 dengan margin;
+  // nilai lama 620 memotong sisi kanan monitor dan separuh bawah kosong.
   const distEnv = Number(process.env.STUDIO_DIST);
-  const baseDist = (Number.isFinite(distEnv) && distEnv > 0 ? distEnv : 620) - bold * 40;
-  const distJit = 14 + bold * 14;
+  const baseDist = (Number.isFinite(distEnv) && distEnv > 0 ? distEnv : 880) - motion * 40;
+  const distJit = 14 + motion * 14;
   // trackX = seberapa jauh kamera ikut kursor. Dulu 0.12-0.34: kamera ikut geser
   // ke ujung baris panjang sehingga awal kalimat keluar frame kiri.
   const trackEnv = Number(process.env.STUDIO_TRACK);
   const trackBase = Number.isFinite(trackEnv) && trackEnv >= 0 ? trackEnv : 0.08;
-  const yawAmp = 0.05 + bold * 0.16;
-  const pitchAmp = 0.02 + bold * 0.08;
-  const rollAmp = 0.012 + bold * 0.05;
-  const fovBase = 41 - bold * 4;
+  const yawAmp = 0.10 + motion * 0.12;
+  const pitchAmp = 0.035 + motion * 0.07;
+  const rollAmp = 0.012 + motion * 0.05;
+  const fovBase = 41 - motion * 4;
   const shots = [{ t: 0, dist: baseDist + 60, yaw: yawAmp * 0.8, pitch: -pitchAmp * 0.5, roll: rollAmp, fov: fovBase + 2, trackX: 0.08, panBiasX: -6, panBiasY: 6, curve: 'snapOut' }];
   const step = Math.max(3.2, duration / Math.max(3, Math.min(10, Math.round(duration / 4.5))));
   let k = 0;
@@ -492,25 +449,10 @@ const workRoot = path.dirname(job.out);
 const serveDir = path.join(workRoot, 'studio');
 fs.rmSync(serveDir, { recursive: true, force: true });
 
-const engine = String(job.engine || 'lytune');
+const engine = String(job.engine || 'enrai');
 const startedAt = Date.now();
 
-if (engine === 'lytune') {
-  await copyDir(path.join(ENGINES, 'lytune'), serveDir);
-  fs.writeFileSync(path.join(serveDir, 'song_manifest.json'), JSON.stringify(buildLytuneManifest(job)));
-  if (job.audio && fs.existsSync(job.audio)) fs.copyFileSync(job.audio, path.join(serveDir, 'song.mp3'));
-  const q = new URLSearchParams({
-    render: '1', variant: job.variant || 'vscode-cinema', theme: job.theme || 'vscode-neon-tokyo', fx: job.fx || 'none',
-  });
-  const res = await renderFrames({
-    serveDir, query: q.toString(),
-    readyExpr: '!!(window.__LYRIC_STUDIO__ && window.__LYRIC_STUDIO__.ready)',
-    seekExpr: (t) => `window.__LYRIC_STUDIO__.seekTo(${(previewMode ? previewAt : t).toFixed(5)})`,
-    width, height, fps, total, workers,
-    outDir: path.join(workRoot, 'frames'),
-  });
-  console.error(`[lytune] ${total} frame, ${res.workers} worker, ${res.seconds.toFixed(1)}s`);
-} else if (engine === 'enrai') {
+if (engine === 'enrai') {
   await copyDir(path.join(ENGINES, 'enrai'), serveDir);
   fs.mkdirSync(path.join(serveDir, 'assets'), { recursive: true });
   fs.writeFileSync(path.join(serveDir, 'choreography.js'), buildEnraiChoreography({ ...job, fps, width, height, duration }));

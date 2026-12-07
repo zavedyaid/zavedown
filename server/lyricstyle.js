@@ -1,8 +1,9 @@
 'use strict';
-// Studio Lirik v4 — tiga engine dengan nama netral:
-//   kode   : 90 varian tulis-kode x 30 tema x 8 fx (Chrome headless, studio.mjs)
-//   sinema : 3D kinetic typography (Chrome headless + WebGL, berat, maks 10 detik)
-//   cepat  : renderer PIL lama (36 gaya, paling ringan)
+// Studio Lirik v5 — dua engine:
+//   sinema : 30 gaya 3D sinematik (Chrome headless + WebGL, studio.mjs).
+//            Tiap gaya = data di cinematic-presets.json (aksen, grade, kamera,
+//            blur, tekstur monitor, warna chrome).
+//   cepat  : renderer PIL lama (36 gaya, paling ringan) — tidak berubah.
 // Id lama (lytune/enrai/lite) tetap diterima sebagai alias supaya APK lama jalan.
 // Job disimpan di spool, render jalan di background, klien polling status.
 const fs = require('node:fs');
@@ -36,13 +37,15 @@ const SEARCH_TTL = 10 * 60 * 1000;
 const searchCache = new Map();   // "8:sempurna" -> {at, items[]}
 const jobs = new Map();
 
-// Nama engine yang tampil di app. Id lama dipertahankan sebagai alias.
-const ENGINE_ALIAS = { lytune: 'kode', enrai: 'sinema', lite: 'cepat' };
+// Engine yang tersisa: `sinema` (30 gaya 3D sinematik) dan `cepat` (gaya PIL).
+// Id lama tetap diterima sebagai alias supaya APK lama tidak langsung patah;
+// engine `kode`/`lytune` sudah dihapus dan diarahkan ke sinema.
+const ENGINE_ALIAS = { kode: 'sinema', lytune: 'sinema', enrai: 'sinema', lite: 'cepat' };
 const engineIsLite = (e) => e === 'cepat' || e === 'lite';
 function canonEngine(x) {
   const k = String(x || '').toLowerCase();
   if (ENGINE_ALIAS[k]) return ENGINE_ALIAS[k];
-  return ['kode', 'sinema', 'cepat'].includes(k) ? k : 'cepat';
+  return ['sinema', 'cepat'].includes(k) ? k : 'cepat';
 }
 
 // Judul -> nama file yang sama persis (dibersihkan dari karakter terlarang).
@@ -57,69 +60,21 @@ function fileSafeName(title) {
 }
 
 // ── katalog ────────────────────────────────────────────────────────────────
-const VARIANTS = JSON.parse(fs.readFileSync(path.join(ENGINES_DIR, 'lytune', 'variants.json'), 'utf8'));
-const THEMES = JSON.parse(fs.readFileSync(path.join(ENGINES_DIR, 'lytune', 'themes.json'), 'utf8'));
-const FX = [
-  { id: 'none', name: 'Tanpa efek' },
-  { id: 'typing-zoom', name: 'Typing zoom' },
-  { id: 'keystroke-shake', name: 'Keystroke shake' },
-  { id: 'beat-punch', name: 'Beat punch' },
-  { id: 'gimbal-3d', name: 'Gimbal 3D' },
-  { id: 'rec-viewfinder', name: 'Rec viewfinder' },
-  { id: 'iphone-frame', name: 'Frame iPhone' },
-  { id: 'cinema-239', name: 'Cinema 2.39:1' },
-];
-const ENRAI_PRESETS = [
-  { id: 'cinematic', name: 'Cinematic', description: 'Monitor OLED melengkung, kamera kalem, glow tipis — setelan bawaan.' },
-  { id: 'dark', name: 'Dark aesthetic', description: 'Grade gelap, vignette tebal, kontras dingin.' },
-  { id: 'bold', name: 'Bold handheld', description: 'Kamera lebih agresif, punch lebih keras, framing berani.' },
-];
-
-// Varian lytune yang butuh foto/cover art (Spotify Wrapped, photocard, polaroid,
-// poster film, dll). Tanpa foto hasilnya cuma kartu kosong dengan placeholder —
-// user menyebutnya "jelek", jadi tidak ditampilkan di app. Kalau nanti studio
-// punya unggah foto, id ini tinggal dibuka lagi.
-const PHOTO_VARIANTS = new Set([
-  'wrapped-aura-photo', 'wrapped-artist-persona', 'ios-lockscreen-player',
-  'apple-music-sing-cover', 'vogue-magazine-cover', 'kpop-hologram-photocard',
-  'y2k-cyber-digicam', 'kodak-film-contact', 'scrapbook-ransom-collage',
-  'newspaper-front-headline', 'vinyl-gatefold-sleeve', 'museum-gallery-plaque',
-  'spotify-canvas-loop', 'polaroid-clothesline-drop', 'couple-chat-wallpaper',
-  'festival-tour-poster', 'vhs-camcorder-memory', 'cd-jewel-case-insert',
-  'pinterest-moodboard-grid', 'cinema-imax-poster',
-]);
-
-// Pilihan terbaik untuk lirik: tipografi bersih, gerak kamera sinematik, tanpa
-// mockup foto. Tampil paling depan di grid app.
-const PICK_VARIANTS = [
-  'vscode-cinema', 'cinema-letterbox-sub', 'zen-typewriter-minimal',
-  'lyrics-karaoke-glow', 'macro-cursor-zoom-type', 'apple-music-code-stage',
-  'terminal-cli-stream', 'git-diff-story', 'sublime-minimap-zoom',
-  'typewriter-carriage-zoom', 'cinema-pause-overlay', 'kinetic-crash-zoom',
-  'ai-slash-command-zoom', 'google-search-zoom', 'notebook-markdown',
-  'spotify-code-card', 'iphone-notes-confession', 'vim-neovim-zen',
-];
-
-function lytuneVariants() {
-  const list = Object.entries(VARIANTS)
-    .filter(([id]) => !PHOTO_VARIANTS.has(id))
-    .map(([id, v]) => ({
-      id,
-      name: v.name || id,
-      description: String(v.description || '').slice(0, 220),
-      best_for: Array.isArray(v.best_for) ? v.best_for.slice(0, 6) : [],
-      pick: PICK_VARIANTS.includes(id),
-      rank: PICK_VARIANTS.includes(id) ? PICK_VARIANTS.indexOf(id) : 1000,
-    }));
-  list.sort((a, b) => a.rank - b.rank);
-  return list.map(({ rank, ...v }) => v);
+// 30 gaya sinema 3D. Semua parameter tampilan (aksen, grade gelap, kekuatan
+// kamera, blur, tekstur monitor, warna chrome) ada di cinematic-presets.json,
+// jadi menambah/mengubah gaya cukup mengedit data — bukan kode engine.
+const CINEMATIC_RAW = JSON.parse(fs.readFileSync(path.join(DIR, 'cinematic-presets.json'), 'utf8'));
+if (!Array.isArray(CINEMATIC_RAW) || CINEMATIC_RAW.length !== 30) {
+  throw new Error('cinematic-presets.json harus berisi tepat 30 gaya sinema');
 }
-function lytuneThemes() {
-  return Object.entries(THEMES).map(([id, t]) => {
-    const p = t.palette || {};
-    return { id, name: String(id).replace(/^vscode-/, '').replace(/-/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()), bg: p.bg || '#0b0b10', accent: p.accent || '#38bdf8', text: p.text || '#e2e8f0' };
-  });
-}
+const CINEMATIC_IDS = new Set(CINEMATIC_RAW.map((x) => String(x.id)));
+if (CINEMATIC_IDS.size !== 30) throw new Error('id gaya sinema harus unik');
+const ENRAI_PRESETS = CINEMATIC_RAW.map((x) => ({
+  id: String(x.id),
+  name: String(x.name || x.id),
+  description: String(x.description || '').slice(0, 220),
+  accent: String(x.accent || '#f472b6'),
+}));
 
 function prune() {
   const now = Date.now();
@@ -445,9 +400,8 @@ function listLiteStyles() {
 async function catalog() {
   const lite = await listLiteStyles();
   return [
-    { id: 'kode', kind: 'code', label: 'Kode', note: `${lytuneVariants().length} gaya tulis kode × ${lytuneThemes().length} tema × ${FX.length} efek`, variants: lytuneVariants(), themes: lytuneThemes(), fx: FX },
-    { id: 'sinema', kind: 'cinema', label: 'Sinema 3D', note: `3 preset 3D, maksimal ${MAX_DUR.sinema} detik (render tanpa GPU)`, variants: ENRAI_PRESETS, themes: [], fx: [] },
-    { id: 'cepat', kind: 'lite', label: 'Cepat', note: '36 gaya ringan, render paling kilat', variants: lite, themes: [], fx: [] },
+    { id: 'sinema', kind: 'cinema', label: 'Sinema 3D', note: `${ENRAI_PRESETS.length} gaya 3D sinematik, maksimal ${MAX_DUR.sinema} detik`, variants: ENRAI_PRESETS, themes: [], fx: [] },
+    { id: 'cepat', kind: 'lite', label: 'Cepat', note: `${lite.length} gaya ringan, render paling kilat`, variants: lite, themes: [], fx: [] },
   ];
 }
 
@@ -537,7 +491,7 @@ async function buildPreview(engine, variant, theme) {
     fs.rmSync(work, { recursive: true, force: true });
     fs.mkdirSync(work, { recursive: true });
     const job = {
-      engine: eng === 'sinema' ? 'enrai' : 'lytune',
+      engine: 'enrai',
       variant, theme, fx: 'none', preset: variant,
       title: 'about you', artist: 'the 1975', duration: 12, fps: 12,
       width: 480, height: 854, workers: 1, audio: null,
@@ -625,7 +579,7 @@ function startStudio(job) {
   const outPath = path.join(dir, 'out.mp4');
   const jobFile = path.join(dir, 'studio-job.json');
   fs.writeFileSync(jobFile, JSON.stringify({
-    engine: job.engine === 'sinema' ? 'enrai' : 'lytune',
+    engine: 'enrai',
     variant: job.variant,
     theme: job.theme,
     fx: job.fx,
@@ -713,8 +667,7 @@ async function handle(req, res, url) {
     const engine = m[1];
     const variant = m[2];
     const theme = url.searchParams.get('theme') || '';
-    if (engine === 'lyricstyle') { json(res, 404, { error: 'tidak ada' }); return true; }
-    if (!['kode', 'sinema', 'cepat', 'lytune', 'enrai', 'lite'].includes(engine)) { json(res, 404, { error: 'engine tidak dikenal' }); return true; }
+    if (!['sinema', 'cepat', 'enrai', 'lite'].includes(engine)) { json(res, 404, { error: 'engine tidak dikenal' }); return true; }
     let file;
     try { file = await buildPreview(engine, variant, theme); } catch { file = null; }
     if (!file || !fs.existsSync(file)) { json(res, 404, { error: 'preview gagal' }); return true; }
@@ -982,12 +935,10 @@ async function handle(req, res, url) {
     const maxDur = MAX_DUR[engine] || 120;
 
     let theme = null, fx = 'none', preset = null;
-    if (engine === 'kode') {
-      if (!VARIANTS[variant]) { json(res, 400, { error: 'variant tidak dikenal' }); return true; }
-      theme = THEMES[String(body.theme || '')] ? String(body.theme) : Object.keys(THEMES)[0];
-      fx = FX.some((f) => f.id === body.fx) ? String(body.fx) : 'none';
-    } else if (engine === 'sinema') {
-      preset = ENRAI_PRESETS.some((x) => x.id === variant) ? variant : 'cinematic';
+    if (engine === 'sinema') {
+      // Gaya sinema wajib salah satu dari 30 preset; kalau id-nya dari APK
+      // lama (kode/lytune), jatuh ke gaya pertama supaya render tetap jalan.
+      preset = CINEMATIC_IDS.has(variant) ? variant : ENRAI_PRESETS[0].id;
     } else {
       const lite = await listLiteStyles();
       if (!lite.some((s) => s.id === variant)) { json(res, 400, { error: 'style tidak dikenal' }); return true; }

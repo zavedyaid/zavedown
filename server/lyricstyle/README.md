@@ -1,16 +1,19 @@
 # Studio Lirik (lyricstyle)
 
-Mesin video lirik ZaveDown dengan **tiga engine**:
+Mesin video lirik ZaveDown dengan **dua engine**:
 
 | Engine (`id`) | Isi | Renderer |
 |---|---|---|
-| `kode` | **90 varian** tulis-kode (dari 110 di repo; 20 varian foto disembunyikan) × **40 tema** × **8 efek kamera** | Chrome headless (`studio.mjs`) |
-| `sinema` | 3 preset monitor 3D kinetic typography (maks 12 detik, tanpa GPU) | Chrome headless, WebGL |
-| `cepat` | 36 gaya ringan (6 palet × 3 layout × 2 efek) | PIL + ffmpeg, tanpa browser |
+| `sinema` | **30 gaya** 3D sinematik monitor kinetic typography (maks 12 detik, tanpa GPU) | Chrome headless, WebGL |
+| `cepat` | 36 gaya ringan (6 palet × 3 layout × 2 efek) — tidak berubah | PIL + ffmpeg, tanpa browser |
 
-Id engine versi lama tetap diterima sebagai alias supaya APK versi sebelumnya
-tidak putus. Semua renderer open-source (MIT); lisensi ada di
-`engines/*/LICENSE`.
+Engine `kode`/`lytune` (90 varian tulis-kode) sudah **dihapus**; id-nya masih
+diterima sebagai alias dan diarahkan ke `sinema` supaya APK lama tidak patah.
+
+Gaya sinema ada di `cinematic-presets.json` (30 entri). Tiap entri mengatur
+aksen, grade gelap, kekuatan kamera, blur, tekstur monitor, dan warna chrome
+(bingkai, layar, titlebar, sidebar). Menambah atau mengubah gaya cukup mengedit
+JSON itu — `test/lyric_catalog_test.dart` dan smoke test memastikan jumlahnya 30.
 
 ## Kenapa cepat
 
@@ -30,7 +33,7 @@ Jauh di bawah target 15-30 menit. Batas keras durasi 120 detik.
 ## Endpoint
 
 - `GET  /lyricstyle/api/catalog` -> `{engines:[{id,kind,label,note,variants[],themes[],fx[]}]}`
-  (`kode` 90 varian + 40 tema + 8 fx, `sinema` 3 preset, `cepat` 36 gaya)
+  (`sinema` 30 gaya, `cepat` 36 gaya)
 - `GET  /lyricstyle/api/styles` -> katalog `lite` versi lama `{styles:[{id,palette,layout,fx}]}`
 - `POST /lyricstyle/api/audio` -> upload lagu, body = file (<=32 MB) -> `{audio,duration}`
 - `POST /lyricstyle/api/youtube` -> ambil lagu + lirik dari link YouTube

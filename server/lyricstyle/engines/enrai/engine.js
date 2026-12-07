@@ -21,6 +21,11 @@ const LANG_LABEL = META.langLabel || 'TypeScript';
 const TAB_COL = META.tabIconCol || '#c2410c';
 const TAB2_COL = META.tab2IconCol || '#5b21b6';
 const ACCENT_COL = META.accentCol || '#a78bfa';
+const SHELL_COL = META.shellColor || '#050609';
+const SCREEN_COL = META.screenColor || '#010203';
+const TITLEBAR_COL = META.titlebarColor || '#040508';
+const SIDEBAR_COL = META.sidebarColor || '#050609';
+const CHROME_DIM = META.chromeDimColor || '#0c0f15';
 const MOOD = META.moodShift || [9998, 9999];        // [t0,t1] warm->cold halation shift (off by default)
 const FLARE = META.flareWindow || [9996, 9997, 9998, 9999]; // climax glow swell (off by default)
 const HL_WORD = (META.highlightWord || '').toLowerCase(); // symbol-occurrence highlight word ('' = off)
@@ -1183,7 +1188,7 @@ export async function createTypographyEngine(canvas) {
     const statusTop = winY + winH - 84;
 
     // 0. Deep Obsidian Matte-Black OLED Monitor Bezel + Subtle Dark Metallic Rim
-    c.fillStyle = '#050609';
+    c.fillStyle = SHELL_COL;
     c.strokeStyle = '#191f2c';
     c.lineWidth = 4;
     c.beginPath();
@@ -1192,14 +1197,14 @@ export async function createTypographyEngine(canvas) {
     c.stroke();
 
     // Inner recessed screen glass edge (`#121722`)
-    c.strokeStyle = '#121722';
+    c.strokeStyle = 'rgba(255,255,255,0.07)';
     c.lineWidth = 3;
     c.beginPath();
     c.roundRect(winX - 3, winY - 3, winW + 6, winH + 6, 14);
     c.stroke();
 
     // Tiny authentic glowing green monitor power LED + custom studio engraving on bottom hardware chin!
-    c.fillStyle = '#a78bfa';
+    c.fillStyle = ACCENT_COL;
     c.beginPath();
     c.arc(SHELL_W - 92, SHELL_H - 24, 6, 0, Math.PI * 2);
     c.fill();
@@ -1214,11 +1219,11 @@ export async function createTypographyEngine(canvas) {
     c.clip();
 
     // 1. Main Editor Body — True Deep Obsidian OLED Black (`#010203` — zero milky gray wash!)
-    c.fillStyle = '#010203';
+    c.fillStyle = SCREEN_COL;
     c.fillRect(winX, winY, winW, winH);
 
     // 2. Top Titlebar (`#040508`)
-    c.fillStyle = '#040508';
+    c.fillStyle = TITLEBAR_COL;
     c.fillRect(winX, winY, winW, titleH);
     const dots = ['#e06c75', '#e5c07b', '#98c379'];
     dots.forEach((col, i) => {
@@ -1230,8 +1235,8 @@ export async function createTypographyEngine(canvas) {
     });
     c.globalAlpha = 1.0;
 
-    c.fillStyle = '#0c0f15';
-    c.strokeStyle = '#1d2330';
+    c.fillStyle = CHROME_DIM;
+    c.strokeStyle = 'rgba(255,255,255,0.09)';
     c.lineWidth = 2;
     c.beginPath();
     c.roundRect(winX + winW * 0.5 - 380, winY + 18, 760, 56, 12);
@@ -1242,9 +1247,9 @@ export async function createTypographyEngine(canvas) {
     const tbTxt = `${FILE_TITLE} — ${BRAND}`; c.fillText(tbTxt, winX + winW * 0.5 - c.measureText(tbTxt).width * 0.5, winY + 55);
 
     // 3. Left Activity Bar (`#06070a`)
-    c.fillStyle = '#06070a';
+    c.fillStyle = SIDEBAR_COL;
     c.fillRect(winX, winY + titleH, actBarW, statusTop - (winY + titleH));
-    c.fillStyle = '#a78bfa';
+    c.fillStyle = ACCENT_COL;
     c.fillRect(winX, winY + titleH + 22, 5, 76);
 
     c.strokeStyle = '#d1d5db';
@@ -1266,7 +1271,7 @@ export async function createTypographyEngine(canvas) {
 
     // 4. Explorer Sidebar (`#050609`) — Native Workspace Root
     const sideX = winX + actBarW;
-    c.fillStyle = '#050609';
+    c.fillStyle = SIDEBAR_COL;
     c.fillRect(sideX, winY + titleH, sideW, statusTop - (winY + titleH));
     c.font = `600 24px "CascadiaCodeLocal", monospace`;
     c.fillStyle = '#6b7280';
@@ -1305,10 +1310,10 @@ export async function createTypographyEngine(canvas) {
     // 5. Editor Tab Strip + Active Tab
     const edX = sideX + sideW;
     const edW = winX + winW - edX;
-    c.fillStyle = '#07080c';
+    c.fillStyle = TITLEBAR_COL;
     c.fillRect(edX, winY + titleH, edW, tabH);
 
-    c.fillStyle = '#030406';
+    c.fillStyle = SCREEN_COL;
     c.fillRect(edX, winY + titleH, 456, tabH);
     c.fillStyle = ACCENT_COL;
     c.fillRect(edX, winY + titleH, 456, 4);
@@ -1335,15 +1340,15 @@ export async function createTypographyEngine(canvas) {
     c.fillText('×', edX + 716, winY + titleH + 57);
 
     // 6. Breadcrumbs Strip
-    c.fillStyle = '#030406';
+    c.fillStyle = SCREEN_COL;
     c.fillRect(edX, winY + titleH + tabH, edW, crumbH);
     c.font = `500 24px "CascadiaCodeLocal", monospace`;
     let bcX = edX + 32; const bcY = winY + titleH + tabH + 42;
     const drawCrumb = (txt, col) => { c.fillStyle = col; c.fillText(txt, bcX, bcY); bcX += c.measureText(txt).width; };
-    drawCrumb(BRAND, '#a78bfa'); drawCrumb('  ›  src  ›  ', '#6b7280'); drawCrumb(FILE_TITLE, '#9ca3af'); drawCrumb('  ›  ', '#6b7280'); drawCrumb('fn ', '#ff4d6d'); drawCrumb(FN_NAME, '#fbbf24');
+    drawCrumb(BRAND, ACCENT_COL); drawCrumb('  ›  src  ›  ', '#6b7280'); drawCrumb(FILE_TITLE, '#9ca3af'); drawCrumb('  ›  ', '#6b7280'); drawCrumb('fn ', '#ff4d6d'); drawCrumb(FN_NAME, '#fbbf24');
 
     // 7. Integrated Terminal Panel Shell
-    c.fillStyle = '#040508';
+    c.fillStyle = TITLEBAR_COL;
     c.fillRect(edX, termTop, edW, statusTop - termTop);
     c.font = `600 22px "CascadiaCodeLocal", monospace`;
     c.fillStyle = '#4b5563';
@@ -1400,7 +1405,7 @@ export async function createTypographyEngine(canvas) {
     const mmTop = winY + 278;
     const mmStep = Math.min(40, (termTop - 60 - mmTop) / Math.max(1, parsedLines.length));
     const vpY = clamp(mmTop + activeLineIdx * mmStep - 40, mmTop, termTop - 160);
-    c.fillStyle = 'rgba(167, 139, 250, 0.10)';
+    c.fillStyle = ACCENT_COL + '1a';
     c.fillRect(mmX - 8, vpY, 206, 150);
 
     for (const pl of parsedLines) {
@@ -1439,7 +1444,7 @@ export async function createTypographyEngine(canvas) {
     c.beginPath();
     c.roundRect(winX, winY, winW, winH, 12);
     c.clip();
-    c.fillStyle = '#07090e';
+    c.fillStyle = CHROME_DIM;
     c.fillRect(winX, statusTop + 2, winW, 82);
     c.fillStyle = '#5c1328';
     c.fillRect(winX, statusTop + 2, 168, 82);
@@ -1454,7 +1459,7 @@ export async function createTypographyEngine(canvas) {
     c.fillText(`⚠ 0`, winX + 294, statusTop + 50);
 
     // Native VS Code User / Profile Badge + Beat-Synced Live Heartbeat Dot
-    c.fillStyle = '#a78bfa';
+    c.fillStyle = ACCENT_COL;
     c.fillText(`@${BRAND}`, winX + 392, statusTop + 50);
 
     const beatDotR = 5.5 + kick * 2.8;
