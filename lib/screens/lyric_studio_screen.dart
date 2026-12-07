@@ -306,6 +306,11 @@ class _LyricStudioScreenState extends State<LyricStudioScreen> {
         _trackInfo = '';
         _audioDuration = 0;
         _error = null;
+        // Judul mengikuti nama file selama user belum mengetik sendiri;
+        // dulu judul tetap "lirik" sehingga nama lagu tidak muncul di video.
+        if (_titleAuto) {
+          _title.text = _titleFromFileName(picked.name);
+        }
       });
     } catch (e) {
       if (mounted) setState(() => _error = e.toString());
@@ -548,6 +553,25 @@ class _LyricStudioScreenState extends State<LyricStudioScreen> {
     }
   }
 
+  /// Nama file -> judul: buang folder & ekstensi, rapikan garis bawah.
+  static String _titleFromFileName(String name) {
+    final base = name.split('/').last;
+    final dot = base.lastIndexOf('.');
+    final stem = dot > 0 ? base.substring(0, dot) : base;
+    final clean = stem.replaceAll(RegExp(r'[_]+'), ' ').trim();
+    return clean.isEmpty ? 'lirik' : (clean.length > 40 ? clean.substring(0, 40) : clean);
+  }
+
+  /// Judul yang dikirim ke server: ketikan user, lalu judul lagu, lalu nama file.
+  String _titleForRender() {
+    final typed = _title.text.trim();
+    if (typed.isNotEmpty && typed.toLowerCase() != 'lirik') return typed;
+    final track = (_track?.title ?? '').trim();
+    if (track.isNotEmpty) return track;
+    if (_audioName.trim().isNotEmpty) return _titleFromFileName(_audioName);
+    return typed.isEmpty ? 'lirik' : typed;
+  }
+
   Future<void> _start() async {
     final variantId = _variantId;
     if (variantId == null) return;
@@ -560,10 +584,30 @@ class _LyricStudioScreenState extends State<LyricStudioScreen> {
       return;
     }
     final isCinema = _engine?.isEnrai ?? false;
-    final clip = isCinema
+    var clip = isCinema
         ? _options.cinemaMax
         : _clip.clamp(_clipMin, _clipMax);
-    final start = _clipStart < 0 ? 0.0 : _clipStart;
+    var start = _clipStart < 0 ? 0.0 : _clipStart;
+    // Kalau jendela klip tidak berisi satu baris lirik pun (lirik polos yang
+    // dibagi rata tanpa durasi lagu, atau klip digeser ke bagian instrumental),
+    // pindahkan awal klip ke baris pertama. Dulu server tetap merender video
+    // tanpa lirik sama sekali — kelihatan cepat, isinya kosong.
+    final hasInside = lines.any(
+      (l) => l.key >= start - 0.05 && l.key <= start + clip + 0.05,
+    );
+    if (!hasInside) {
+      start = lines.first.key;
+      final span = (lines.last.key - start + 4).ceil();
+      clip = span.clamp(isCinema ? _options.cinemaMax : _clipMin, isCinema ? _options.cinemaMax : _clipMax);
+      if (mounted) {
+        setState(() {
+          _clipStart = start;
+          _clip = clip;
+          _startCtl.text = start.toStringAsFixed(1);
+          _endCtl.text = (start + clip).toStringAsFixed(1);
+        });
+      }
+    }
     setState(() {
       _error = null;
       _job = null;
@@ -610,7 +654,7 @@ class _LyricStudioScreenState extends State<LyricStudioScreen> {
         audio: audioId,
         quality: _quality,
         fps: _fps,
-        title: _title.text.trim().isEmpty ? 'lirik' : _title.text.trim(),
+        title: _titleForRender(),
       );
       if (!mounted) return;
       setState(() => _job = job);
