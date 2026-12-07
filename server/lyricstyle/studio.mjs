@@ -28,6 +28,8 @@ const CHROME = process.env.CHROME_BIN || '/root/.cache/ms-playwright/chromium-12
 const FFMPEG = process.env.FFMPEG || '/root/.hermes/tools/ffmpeg-9.0.1-linux-x64/bin/ffmpeg';
 
 const clamp01 = (x) => Math.max(0, Math.min(1, x));
+const T0 = Date.now();
+const tlog = (...a) => { if (process.env.STUDIO_DEBUG) console.error(`[t+${((Date.now() - T0) / 1000).toFixed(1)}s]`, ...a); };
 const pad5 = (n) => String(n).padStart(5, '0');
 
 // ── util ────────────────────────────────────────────────────────────────────
@@ -74,9 +76,12 @@ function buildLytuneManifest(job) {
   const env = [];
   const beats = [];
   const bpm = 120;
-  for (let t = 0; t <= total + 1; t += 0.1) {
+  // Sampel envelope per frame (bukan 0,1 detik): efek yang memakai `energy`
+  // (gimbal-3d, beat punch) jadi halus, tidak "kedut" tiap 100 ms.
+  const envStep = 1 / fps;
+  for (let t = 0; t <= total + 1; t += envStep) {
     const phase = (t * bpm / 60) % 1;
-    env.push({ t: Math.round(t * 100) / 100, e: Math.round((0.34 + 0.42 * Math.exp(-phase * 6.5)) * 1000) / 1000 });
+    env.push({ t: Math.round(t * 1000) / 1000, e: Math.round((0.34 + 0.42 * Math.exp(-phase * 6.5)) * 1000) / 1000 });
   }
   for (let b = 0; b < (total * bpm) / 60; b++) beats.push(Math.round(b * (60 / bpm) * 1000) / 1000);
 
@@ -133,7 +138,7 @@ function buildEnraiChoreography(job) {
     accentCol: preset.accentCol, moodShift: [9998, 9999], flareWindow: [9996, 9997, 9998, 9999],
     highlightWord: '', highlightAt: 9999, blurAmount: preset.blurAmount, monitorFx: preset.monitorFx,
     darkFx: preset.darkFx, darkDesat: preset.darkDesat, camBold: preset.camBold,
-    scrollKeepRow: 14, seed: 2026,
+    scrollKeepRow: 12, seed: 2026,
   };
 
   // Tiap baris lirik jadi satu baris kode yang "diketik"; dua baris terakhir
@@ -151,55 +156,84 @@ function buildEnraiChoreography(job) {
   ] });
 
   const starts = [];
+  const LINE_MAX = 26;   // karakter lirik per baris editor (lihat catatan di bawah)
+  const chunkText = (s) => {
+    const words = String(s).split(/\s+/).filter(Boolean);
+    const outChunks = [];
+    let cur = '';
+    for (const w of words) {
+      const next = cur ? cur + ' ' + w : w;
+      if (next.length > LINE_MAX && cur) { outChunks.push(cur); cur = w; }
+      else cur = next;
+    }
+    if (cur) outChunks.push(cur);
+    return outChunks.length ? outChunks : [''];
+  };
   lines.forEach((l, i) => {
     const t0 = Number(l.t) || 0;
     const t1 = i + 1 < lines.length ? Number(lines[i + 1].t) : duration;
     const span = Math.max(0.6, t1 - t0);
-    const typingEnd = Math.min(t1 - 0.25, t0 + Math.max(0.9, span * 0.62));
-    const text = String(l.text).slice(0, 90);
-    out.push({
-      num: String(i + 2).padStart(2, '0'),
-      indent: 2,
-      reflection: i % 3 === 1,
-      tokens: [
-        { text: 'await ', color: 'kw', t0, t1: t0 + 0.18 },
-        { text: 'say', color: 'fn', t0: t0 + 0.18, t1: t0 + 0.3 },
-        { text: '(`', color: 'punct', t0: t0 + 0.3, t1: t0 + 0.36 },
-        { text, color: 'strGold', t0: t0 + 0.36, t1: Math.max(t0 + 0.7, typingEnd), hero: 1.0 },
-        { text: '`);', color: 'brGold', t0: Math.max(t0 + 0.72, typingEnd), t1: Math.max(t0 + 0.8, typingEnd) + 0.12 },
-      ],
+    // Lirik panjang dipecah jadi beberapa baris editor. Dulu satu baris lirik
+    // 40-90 karakter dipaksa jadi satu baris kode, jadi teksnya keluar frame
+    // di kanan pada kamera macro — sumber "teks kepotong" yang user keluhkan.
+    const chunks = chunkText(String(l.text));
+    const per = span / chunks.length;
+    chunks.forEach((chunk, k) => {
+      const c0 = t0 + k * per;
+      const c1 = c0 + per;
+      const typingEnd = Math.min(c1 - 0.15, c0 + Math.max(0.7, per * 0.62));
+      out.push({
+        num: String(out.length).padStart(2, '0'),
+        indent: 2,
+        reflection: i % 3 === 1 && k === 0,
+        tokens: [
+          { text: 'await ', color: 'kw', t0: c0, t1: c0 + 0.14 },
+          { text: 'say', color: 'fn', t0: c0 + 0.14, t1: c0 + 0.24 },
+          { text: '(`', color: 'punct', t0: c0 + 0.24, t1: c0 + 0.3 },
+          { text: chunk, color: 'strGold', t0: c0 + 0.3, t1: Math.max(c0 + 0.6, typingEnd), hero: 1.0 },
+          { text: '`);', color: 'brGold', t0: Math.max(c0 + 0.62, typingEnd), t1: Math.max(c0 + 0.7, typingEnd) + 0.1 },
+        ],
+      });
     });
     starts.push(t0);
   });
-  out.push({ num: String(total + 2).padStart(2, '0'), indent: 0, tokens: [
+  out.push({ num: String(out.length).padStart(2, '0'), indent: 0, tokens: [
     { text: '}', color: 'brViolet', t0: Math.max(0, duration - 0.9), t1: Math.max(0.2, duration - 0.5) },
   ] });
 
   // Kamera: pola bergantian supaya tidak monoton, seed tetap per judul.
+  // Jarak dipilih supaya SELURUH monitor (IDE 640x768 world unit) masuk frame
+  // dengan margin: d ≈ 768 / (2*tan(fov/2)) ≈ 900-1000. Versi lama memakai
+  // 280-480 (macro) sehingga teks di kanan keluar frame dan separuh bawah hitam.
   const seed = crypto.createHash('sha1').update(`${title}|${job.preset || 'cinematic'}`).digest();
   const curvePool = ['snapOut', 'float', 'zolly', 'whip'];
-  const shots = [{ t: 0, dist: 820, yaw: 0.5, pitch: -0.2, roll: 0.12, fov: 46, trackX: 0.25, panBiasX: -18, panBiasY: 18, curve: 'snapOut' }];
-  const step = Math.max(2.2, duration / Math.max(3, Math.min(12, Math.round(duration / 3.5))));
+  const bold = clamp01((preset.camBold - 1) / 0.7);          // 0 = kalem, 1 = bold
+  const baseDist = 352 - bold * 18;
+  const distJit = 8 + bold * 10;
+  const yawAmp = 0.05 + bold * 0.16;
+  const pitchAmp = 0.02 + bold * 0.08;
+  const rollAmp = 0.012 + bold * 0.05;
+  const fovBase = 41 - bold * 4;
+  const shots = [{ t: 0, dist: baseDist + 70, yaw: yawAmp * 0.8, pitch: -pitchAmp * 0.5, roll: rollAmp, fov: fovBase + 2, trackX: 0.15, panBiasX: -6, panBiasY: 6, curve: 'snapOut' }];
+  const step = Math.max(3.2, duration / Math.max(3, Math.min(10, Math.round(duration / 4.5))));
   let k = 0;
-  for (let t = 0.6; t < duration - 0.2; t += step, k++) {
+  for (let t = 0.8; t < duration - 0.2; t += step, k++) {
     const r = seed[k % seed.length] / 255;
     const r2 = seed[(k + 5) % seed.length] / 255;
     shots.push({
       t: Math.round(t * 100) / 100,
-      // Rentang dist/fov dipersempit biar perpindahan antar shot jadi drift
-      // lembut, bukan zoom in/out cepat yang kayak ngeloop (dulu 240-620).
-      dist: Math.round(280 + r * 200),
-      yaw: Math.round((r2 * 1.0 - 0.5) * 100) / 100,
-      pitch: Math.round((r * 0.5 - 0.25) * 100) / 100,
-      roll: Math.round((r2 * 0.3 - 0.15) * 100) / 100,
-      fov: Math.round(38 + r2 * 10),
-      trackX: Math.round((0.25 + r * 0.7) * 100) / 100,
-      panBiasX: Math.round((r2 - 0.5) * 24),
-      panBiasY: Math.round((r - 0.5) * 18),
+      dist: Math.round(baseDist + (r - 0.5) * 2 * distJit),
+      yaw: Math.round((r2 * 2 - 1) * yawAmp * 100) / 100,
+      pitch: Math.round((r * 2 - 1) * pitchAmp * 100) / 100,
+      roll: Math.round((r2 * 2 - 1) * rollAmp * 100) / 100,
+      fov: Math.round(fovBase + r2 * 3),
+      trackX: Math.round((0.12 + r * 0.22) * 100) / 100,
+      panBiasX: Math.round((r2 - 0.5) * 10),
+      panBiasY: Math.round((r - 0.5) * 8),
       curve: curvePool[k % curvePool.length],
     });
   }
-  shots.push({ t: duration, dist: 800, yaw: -0.28, pitch: 0.2, roll: -0.08, fov: 46, trackX: 0.25, panBiasX: -8, panBiasY: -10, curve: 'float' });
+  shots.push({ t: duration, dist: baseDist + 60, yaw: -yawAmp * 0.7, pitch: pitchAmp * 0.4, roll: -rollAmp * 0.6, fov: fovBase + 2, trackX: 0.15, panBiasX: -4, panBiasY: 4, curve: 'float' });
 
   const impacts = starts.slice(0, 12).map((t, i) => ({ t: Math.max(0.25, t), s: Math.round((0.85 + (i % 3) * 0.15) * 100) / 100 }));
 
@@ -305,6 +339,7 @@ function freePort() {
 
 async function launchChrome(port, profileDir, extraArgs = []) {
   fs.mkdirSync(profileDir, { recursive: true });
+  tlog('launch chrome', port);
   const proc = spawn(CHROME, [
     '--headless=new', '--no-sandbox', '--hide-scrollbars', '--mute-audio', '--no-first-run',
     '--disable-dev-shm-usage', '--force-device-scale-factor=1', '--disable-background-timer-throttling',
@@ -313,11 +348,14 @@ async function launchChrome(port, profileDir, extraArgs = []) {
     // hanya jadi tab di instance pertama (prosesnya langsung mati).
     `--user-data-dir=${profileDir}`,
     ...extraArgs, `--remote-debugging-port=${port}`, 'about:blank',
-  ], { stdio: 'ignore' });
+    // Di box ini tidak ada D-Bus/NetworkManager: Chrome menunggu ~25 detik
+    // jawaban NetworkManager sebelum request pertama (bukan bug renderer kami).
+    // Bus yang tidak bisa dihubungi membuat Chrome langsung lanjut.
+  ], { stdio: 'ignore', env: { ...process.env, DBUS_SESSION_BUS_ADDRESS: process.env.STUDIO_DBUS || 'disabled:' } });
   for (let i = 0; i < 150; i++) {
     try {
       const r = await fetch(`http://127.0.0.1:${port}/json/version`);
-      if (r.ok) return proc;
+      if (r.ok) { tlog('chrome siap'); return proc; }
     } catch { /* belum siap */ }
     await new Promise((r) => setTimeout(r, 100));
   }
@@ -335,12 +373,23 @@ async function openStudio(port, profileDir, url, readyExpr, width, height, extra
   const cdp = new CDP(ws);
   await cdp.send('Page.enable');
   await cdp.send('Runtime.enable');
+  if (process.env.STUDIO_DEBUG) {
+    ws.addEventListener('message', (ev) => {
+      const m = JSON.parse(ev.data);
+      if (m.method === 'Runtime.consoleAPICalled') {
+        const a = (m.params.args || []).map((x) => x.value ?? x.description).join(' ');
+        if (m.params.type === 'error' || m.params.type === 'warning') console.error('[page]', m.params.type, a);
+      }
+      if (m.method === 'Runtime.exceptionThrown') console.error('[page-exc]', JSON.stringify(m.params.exceptionDetails.text), JSON.stringify(m.params.exceptionDetails.exception && m.params.exceptionDetails.exception.description));
+    });
+  }
   await cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: true });
+  tlog('navigate');
   await cdp.send('Page.navigate', { url });
   let ok = false;
   for (let i = 0; i < 300; i++) {
     const r = await cdp.send('Runtime.evaluate', { expression: readyExpr, returnByValue: true });
-    if (r.result && r.result.value) { ok = true; break; }
+    if (r.result && r.result.value) { ok = true; tlog('studio siap');  break; }
     await new Promise((r2) => setTimeout(r2, 120));
   }
   if (!ok) {
@@ -383,7 +432,9 @@ async function renderFrames(opts) {
             const shot = await cdp.send('Page.captureScreenshot', { format: 'jpeg', quality: 90 });
             return Buffer.from(shot.data, 'base64');
           };
+          const t1 = Date.now();
           const buf = await grab();
+          tlog('frame', f, (Date.now() - t1) + 'ms');
           fs.writeFileSync(path.join(outDir, `frame_${pad5(f)}.jpg`), buf);
         }
       } finally {

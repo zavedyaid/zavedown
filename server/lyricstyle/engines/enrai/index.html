@@ -26,8 +26,10 @@
     body.preview-mode #stage { width: 100%; height: 100%; display: block; }
     body.capture-mode { background: #000000; }
     body.capture-mode #controls { display: none !important; }
-    body.capture-mode #video-stage { position: fixed; left: 0; top: 0; width: 1080px; height: 1920px; overflow: hidden; }
-    body.capture-mode #stage { width: 1080px; height: 1920px; display: block; }
+    /* Kanvas mengikuti viewport (?w=&h=): ukuran 1080x1920 yang dipaku membuat
+       stage terpotong di render 720p (teks hilang di kanan, separuh bawah kosong). */
+    body.capture-mode #video-stage { position: fixed; left: 0; top: 0; width: 100vw; height: 100vh; overflow: hidden; }
+    body.capture-mode #stage { width: 100vw; height: 100vh; display: block; }
     #controls {
       display: flex; align-items: center; gap: 12px;
       width: min(760px, 95vw); padding: 10px 16px;

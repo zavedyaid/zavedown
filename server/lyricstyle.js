@@ -27,7 +27,9 @@ const TRANSCRIBE = path.join(DIR, 'transcribe.py');
 const YTDLP = process.env.YTDLP || '/root/.hermes/tools/python-3.14.9+20261021-linux-x64/bin/yt-dlp';
 const FFMPEG_DIR = path.dirname(FFMPEG);
 
-const MAX_DUR = { kode: 120, sinema: 10, cepat: 120 };
+// Batas durasi per engine. kode/cepat murah (~75 ms/frame), sinema 3D tanpa
+// GPU ~2 s/frame sehingga tetap pendek.
+const MAX_DUR = { kode: 300, sinema: 12, cepat: 300 };
 const MAX_AUDIO = 32 * 1024 * 1024;
 const KEEP_MS = 2 * 60 * 60 * 1000;
 const SEARCH_TTL = 10 * 60 * 1000;
@@ -73,13 +75,44 @@ const ENRAI_PRESETS = [
   { id: 'bold', name: 'Bold handheld', description: 'Kamera lebih agresif, punch lebih keras, framing berani.' },
 ];
 
+// Varian lytune yang butuh foto/cover art (Spotify Wrapped, photocard, polaroid,
+// poster film, dll). Tanpa foto hasilnya cuma kartu kosong dengan placeholder —
+// user menyebutnya "jelek", jadi tidak ditampilkan di app. Kalau nanti studio
+// punya unggah foto, id ini tinggal dibuka lagi.
+const PHOTO_VARIANTS = new Set([
+  'wrapped-aura-photo', 'wrapped-artist-persona', 'ios-lockscreen-player',
+  'apple-music-sing-cover', 'vogue-magazine-cover', 'kpop-hologram-photocard',
+  'y2k-cyber-digicam', 'kodak-film-contact', 'scrapbook-ransom-collage',
+  'newspaper-front-headline', 'vinyl-gatefold-sleeve', 'museum-gallery-plaque',
+  'spotify-canvas-loop', 'polaroid-clothesline-drop', 'couple-chat-wallpaper',
+  'festival-tour-poster', 'vhs-camcorder-memory', 'cd-jewel-case-insert',
+  'pinterest-moodboard-grid', 'cinema-imax-poster',
+]);
+
+// Pilihan terbaik untuk lirik: tipografi bersih, gerak kamera sinematik, tanpa
+// mockup foto. Tampil paling depan di grid app.
+const PICK_VARIANTS = [
+  'vscode-cinema', 'cinema-letterbox-sub', 'zen-typewriter-minimal',
+  'lyrics-karaoke-glow', 'macro-cursor-zoom-type', 'apple-music-code-stage',
+  'terminal-cli-stream', 'git-diff-story', 'sublime-minimap-zoom',
+  'typewriter-carriage-zoom', 'cinema-pause-overlay', 'kinetic-crash-zoom',
+  'ai-slash-command-zoom', 'google-search-zoom', 'notebook-markdown',
+  'spotify-code-card', 'iphone-notes-confession', 'vim-neovim-zen',
+];
+
 function lytuneVariants() {
-  return Object.entries(VARIANTS).map(([id, v]) => ({
-    id,
-    name: v.name || id,
-    description: String(v.description || '').slice(0, 220),
-    best_for: Array.isArray(v.best_for) ? v.best_for.slice(0, 6) : [],
-  }));
+  const list = Object.entries(VARIANTS)
+    .filter(([id]) => !PHOTO_VARIANTS.has(id))
+    .map(([id, v]) => ({
+      id,
+      name: v.name || id,
+      description: String(v.description || '').slice(0, 220),
+      best_for: Array.isArray(v.best_for) ? v.best_for.slice(0, 6) : [],
+      pick: PICK_VARIANTS.includes(id),
+      rank: PICK_VARIANTS.includes(id) ? PICK_VARIANTS.indexOf(id) : 1000,
+    }));
+  list.sort((a, b) => a.rank - b.rank);
+  return list.map(({ rank, ...v }) => v);
 }
 function lytuneThemes() {
   return Object.entries(THEMES).map(([id, t]) => {
@@ -412,8 +445,8 @@ function listLiteStyles() {
 async function catalog() {
   const lite = await listLiteStyles();
   return [
-    { id: 'kode', kind: 'code', label: 'Kode', note: '90 gaya tulis kode × 30 tema × 8 efek', variants: lytuneVariants(), themes: lytuneThemes(), fx: FX },
-    { id: 'sinema', kind: 'cinema', label: 'Sinema 3D', note: '3 preset 3D, maksimal 10 detik', variants: ENRAI_PRESETS, themes: [], fx: [] },
+    { id: 'kode', kind: 'code', label: 'Kode', note: `${lytuneVariants().length} gaya tulis kode × ${lytuneThemes().length} tema × ${FX.length} efek`, variants: lytuneVariants(), themes: lytuneThemes(), fx: FX },
+    { id: 'sinema', kind: 'cinema', label: 'Sinema 3D', note: `3 preset 3D, maksimal ${MAX_DUR.sinema} detik (render tanpa GPU)`, variants: ENRAI_PRESETS, themes: [], fx: [] },
     { id: 'cepat', kind: 'lite', label: 'Cepat', note: '36 gaya ringan, render paling kilat', variants: lite, themes: [], fx: [] },
   ];
 }
@@ -430,7 +463,7 @@ const OPTIONS_DEFAULT = {
     { value: '1080', label: '1080p' },
   ],
   fps: [30, 60, 120],
-  clip: { min: 10, max: 60, default: 30, cinemaMax: 10 },
+  clip: { min: 10, max: 120, default: 30, cinemaMax: 12 },
   outro: '© ZaveDown',
 };
 
@@ -471,6 +504,7 @@ function previewsVersion() {
 function segmentLines(lines, start, duration) {
   const out = [];
   for (const l of lines) {
+    if (l.t < start - 0.05) continue;      // baris sebelum titik potong dibuang
     if (l.t > start + duration) break;
     const t = Math.round((l.t - start) * 100) / 100;
     out.push({ t: Math.max(0, t), text: String(l.text) });
@@ -603,7 +637,9 @@ function startStudio(job) {
     fps: job.fps,
     width: job.w,
     height: job.h,
-    workers: 2,
+    // kode/cepat: 4 worker ≈50ms/frame (2 worker 75ms). Sinema WebGL CPU-bound,
+    // worker tambahan tidak menolong dan makan RAM.
+    workers: job.engine === 'sinema' ? 2 : 4,
     audio: job.audio,
     lines: job.lines,
     out: outPath,
@@ -938,7 +974,7 @@ async function handle(req, res, url) {
     const rawLines = Array.isArray(body.lines) ? body.lines.filter((l) => l && typeof l.t === 'number' && typeof l.text === 'string').sort((a, b) => a.t - b.t).slice(0, 400) : [];
     if (!rawLines.length) { json(res, 400, { error: 'lines kosong' }); return true; }
     // "start" = detik awal lagu yang dipakai; "duration" = panjang video (10-60 detik di app).
-    const start = Math.max(0, Math.min(3600, Number(body.start) || 0));
+    let start = Math.max(0, Math.min(3600, Number(body.start) || 0));
     let asked = Number(body.duration) || 0;
     // alternatif: klien kirim `end` (detik akhir lagu) bukan durasi
     const end = Number(body.end) || 0;
@@ -957,15 +993,44 @@ async function handle(req, res, url) {
       if (!lite.some((s) => s.id === variant)) { json(res, 400, { error: 'style tidak dikenal' }); return true; }
     }
 
-    const span = asked > 0 ? asked : (rawLines[rawLines.length - 1].t - start + 4);
-    const duration = Math.min(maxDur, Math.max(2, Math.round(span * 100) / 100));
+    // Durasi: kalau lirik yang dikirim lebih panjang dari klip yang diminta,
+    // JANGAN dipotong. Video memanjang sampai baris terakhir (dibatasi MAX_DUR)
+    // supaya semua lirik yang ditempel benar-benar muncul — dulu klip 30 detik
+    // membuat lagu 3 menit cuma tampil 8 baris pertama.
+    const firstT = Number(rawLines[0].t) || 0;
+    const lastT = Number(rawLines[rawLines.length - 1].t) || 0;
+    const secStart = Math.max(start, firstT);
+    // Butuh sampai baris terakhir + jeda tahan; ekor penutup kecil saja supaya
+    // durasi yang diminta klien tetap dihormati kalau liriknya memang muat.
+    const lyricSpan = Math.max(0, lastT - secStart) + 0.9;
+    let span = asked > 0 ? asked : (lastT - secStart) + 2.6;
+    if (lyricSpan > span) span = lyricSpan;
+    let duration = Math.min(maxDur, Math.max(2, Math.round(span * 100) / 100));
     let lines = segmentLines(rawLines, start, duration);
+    let adjusted = null;
+    // Jendela klip bisa saja tidak berisi satu baris pun (klip digeser ke
+    // bagian instrumental, atau waktu lirik beda sumber). Dulu ini tetap
+    // dirender → video cuma berisi intro/outro, lirik & judul seolah hilang.
+    // Sekarang: pakai lirik dari baris pertama, jangan render video kosong.
+    if (!lines.length) {
+      const firstLine = rawLines.find((l) => String(l.text).trim());
+      if (!firstLine) { json(res, 400, { error: 'lirik kosong' }); return true; }
+      start = Math.max(0, Math.round(Number(firstLine.t) * 100) / 100);
+      const spanAll = Math.max(0, lastT - start) + 0.9;
+      const durAll = Math.min(maxDur, Math.max(2, Math.round(spanAll * 100) / 100));
+      duration = durAll;
+      lines = segmentLines(rawLines, start, durAll);
+      adjusted = { start, duration: durAll, reason: 'tidak ada lirik di klip yang diminta' };
+    }
+    // Berapa baris yang benar-benar masuk video (dipakai app untuk peringatan).
+    const lyricTotal = rawLines.filter((l) => l.t >= start - 0.05).length;
+    const truncated = lastT - start > duration + 0.5;
     // opening / ending: teks pembuka di awal segmen, teks penutup 2 detik terakhir.
     const intro = String(body.intro || '').trim().slice(0, 80);
     const outro = String(body.outro || '').trim().slice(0, 80);
     if (intro) lines = [{ t: 0, text: intro }, ...lines.filter((l) => l.t > 1.2)];
     if (outro) lines = [...lines.filter((l) => l.t < duration - 2.4), { t: Math.max(1.5, duration - 2.2), text: outro }];
-    if (!lines.length) { json(res, 400, { error: 'tidak ada lirik di segmen itu' }); return true; }
+    if (!lines.length) { json(res, 400, { error: 'tidak ada lirik di segmen itu', hint: 'geser klip ke bagian yang ada liriknya' }); return true; }
 
     const id = crypto.randomBytes(4).toString('hex').toUpperCase();
     const q = String(body.quality || '720');
@@ -974,6 +1039,7 @@ async function handle(req, res, url) {
     const job = {
       id, engine, variant, theme, fx, preset,
       lines, duration, start,
+      lineCount: lines.length, lyricTotal, truncated, adjusted,
       fps: fpsWanted,
       w: quality, h: Math.round(quality * 16 / 9),
       title: String(body.title || 'lirik').slice(0, 40),
@@ -989,7 +1055,11 @@ async function handle(req, res, url) {
     job.audio = audioPath;
     jobs.set(id, job);
     enqueue(job);
-    json(res, 202, { code: id, engine, status: '/lyricstyle/api/status?code=' + id, result: '/lyricstyle/api/result?code=' + id });
+    json(res, 202, {
+      code: id, engine, duration, lines: lines.length, lyricTotal, truncated, adjusted,
+      status: '/lyricstyle/api/status?code=' + id, result: '/lyricstyle/api/result?code=' + id,
+      ...(truncated ? { hint: `Sinema 3D dibatasi ${duration} detik; ${lyricTotal - lines.length} baris tidak ikut. Pakai engine Kode untuk lirik penuh.` } : {}),
+    });
     return true;
   }
 
@@ -998,6 +1068,8 @@ async function handle(req, res, url) {
     if (!job) { json(res, 404, { error: 'kode tidak ditemukan' }); return true; }
     json(res, 200, {
       code: job.id, engine: job.engine, state: job.state, error: job.error || null,
+      duration: job.duration, lines: job.lineCount || 0, lyricTotal: job.lyricTotal || 0,
+      truncated: !!job.truncated,
       elapsed: Math.round(((job.finishedAt || Date.now()) - (job.startedAt || job.createdAt)) / 1000),
       seconds: job.finishedAt ? Math.round((job.finishedAt - job.startedAt) / 1000) : null,
       progress: jobProgress(job),

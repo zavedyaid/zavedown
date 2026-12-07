@@ -213,6 +213,7 @@
 const API = '/lyricstyle';
 const $ = (id) => document.getElementById(id);
 let catalog = [];
+let opts = {};   // options server: batas klip, cinemaMax, dst.
 let engine = null;
 let variant = null;
 let theme = null;
@@ -223,6 +224,7 @@ let audioId = null;      // audio yang sudah di server
 let audioDur = 0;        // durasi lagu
 let lines = [];          // baris bertimestamp absolut (detik di lagu)
 let titleAuto = true;    // judul masih ikut lagu (belum diedit user)
+let lastTrackTitle = ''; // judul lagu terakhir dari YouTube
 
 function fmt(s) {
   s = Math.max(0, Number(s) || 0);
@@ -233,6 +235,7 @@ async function loadCatalog() {
   const res = await fetch(API + '/api/catalog');
   const json = await res.json();
   catalog = json.engines || [];
+  opts = json.options || {};
   const tabs = $('engines');
   tabs.innerHTML = '';
   catalog.forEach((e) => {
@@ -331,8 +334,18 @@ function linesToText(list) {
 
 // ── segmen: awal & akhir lagu ─────────────────────────────────────────────
 const MIN_SEG = 10;
-const MAX_SEG = 60;
+const MAX_SEG = 120;
 const player = $('play');
+
+// Judul yang dikirim: ketikan user, lalu judul lagu, lalu nama file audio.
+function titleForRender() {
+  const typed = ($('title').value || '').trim();
+  if (typed && typed.toLowerCase() !== 'lirik') return typed;
+  if (lastTrackTitle) return lastTrackTitle;
+  const f = $('audio').files && $('audio').files[0];
+  if (f) return f.name.replace(/\.[^.]+$/, '').replace(/_+/g, ' ').trim().slice(0, 40) || 'lirik';
+  return typed || 'lirik';
+}
 
 function segFromInputs() {
   const scale = audioDur || 300;
@@ -494,6 +507,11 @@ $('audio').onchange = () => {
   const f = $('audio').files[0];
   audioId = null; audioDur = 0;
   $('audioInfo').textContent = f ? f.name + ' · ' + Math.round(f.size / 1024) + ' KB' : '';
+  // Judul ikut nama file selama user belum mengetik sendiri.
+  if (f && titleAuto) {
+    const stem = f.name.replace(/\.[^.]+$/, '').replace(/_+/g, ' ').trim();
+    if (stem) $('title').value = stem.slice(0, 40);
+  }
 };
 
 $('ytGo').onclick = async () => {
@@ -513,6 +531,7 @@ async function fetchYt(url) {
     if (!res.ok) throw new Error(j.error || ('Server balas ' + res.status));
     audioId = j.audio;
     audioDur = j.duration;
+    lastTrackTitle = (j.title || '').trim();
     lines = j.lines || [];
     // Judul & nama file harus sama dengan lagu yang dipilih. Selama user belum
     // mengedit judul sendiri, judul selalu diganti ke judul lagu terbaru
@@ -660,15 +679,25 @@ $('go').onclick = async () => {
     lines = parseLyrics($('lyrics').value, audioDur || 0);
     if (!lines.length) throw new Error('Lirik masih kosong.');
     let { start, end } = segFromInputs();
+    // Kalau klip tidak memuat satu baris pun (lirik polos tanpa durasi lagu,
+    // atau klip digeser ke bagian instrumental) pindahkan ke baris pertama.
+    if (!lines.some((l) => l.t >= start - 0.05 && l.t <= end + 0.05)) {
+      start = Math.max(0, lines[0].t);
+      const lastT = lines[lines.length - 1].t;
+      end = start + Math.max(MIN_SEG, Math.min(MAX_SEG, Math.ceil(lastT - start + 4)));
+      $('start').value = start.toFixed(1);
+      $('end').value = end.toFixed(1);
+      syncSegment();
+    }
     let dur = Math.max(2, end - start);
-    if (engine.kind === 'cinema') dur = Math.min(dur, 10);
+    if (engine.kind === 'cinema') dur = Math.min(dur, (opts && opts.clip && opts.clip.cinemaMax) || 12);
     setStatus('Minta render…', .55);
     const res = await fetch(API + '/api/render', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         engine: engine.id, variant, theme, fx, audio: id, quality: $('quality').value,
-        fps: Number($('fps').value), start, end: start + dur, title: $('title').value || 'lirik',
+        fps: Number($('fps').value), start, end: start + dur, title: titleForRender(),
         intro: $('intro').value.trim(), outro: $('outro').value.trim(),
         artist: 'ZaveDown', lines,
       }),

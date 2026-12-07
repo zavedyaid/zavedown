@@ -17,7 +17,7 @@ belakang nginx. Isinya:
 | `GET /statushd/api/source` / `result` | stream video asli / hasil (Range) |
 | `GET /pinterest/search?q=&kind=` | hasil pencarian Pinterest (`photo`/`video`) sebagai JSON kecil |
 | `GET /lyricstyle/` | Studio Lirik (web): pilih lagu, tempel lirik, pilih gaya, render |
-| `GET /lyricstyle/api/catalog` | katalog 3 engine: `kode` (90 varian + 30 tema + 8 fx), `sinema` (3 preset), `cepat` (36 gaya) |
+| `GET /lyricstyle/api/catalog` | katalog 3 engine: `kode` (90 varian + 40 tema + 8 fx), `sinema` (3 preset), `cepat` (36 gaya) |
 | `GET /lyricstyle/api/styles` | katalog `cepat` versi lama (`palet × layout × efek`) |
 | `POST /lyricstyle/api/audio` | upload audio, body = file (≤32 MB) → `{audio, duration}` |
 | `POST /lyricstyle/api/youtube` | `{url}` → unduh audio + caption/lirik YouTube → `{audio,title,duration,lines}` |

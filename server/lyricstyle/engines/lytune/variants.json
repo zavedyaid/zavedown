@@ -381,7 +381,7 @@
   },
   "arc-browser-url-zoom": {
     "name": "Browser Command URL Zoom",
-    "description": "Floating browser command bar zooming in and panning across https://zave.studio/ slugs as lyrics type above a glass stage card.",
+    "description": "Floating browser command bar zooming in and panning across https://lytune.dev/ slugs as lyrics type above a glass stage card.",
     "best_for": ["tech reels", "synth pop", "indie", "UI showcase"]
   },
   "handycam-rec-viewfinder": {
@@ -448,5 +448,105 @@
     "name": "VisionOS Spatial Glass Stage",
     "description": "Frosted spatial glass window floating in 3D perspective above a glowing bottom grabber bar and angled background code terminal.",
     "best_for": ["dream pop", "future bass", "electronic", "aesthetic tech"]
+  },
+  "wrapped-aura-photo": {
+    "name": "Wrapped Top-Song Photo Card",
+    "description": "Spotify Wrapped-inspired photo stage with #1 TOP SONG pill, neon aura photo frame, bold stacked kinetic lyrics, and listener percentile footer.",
+    "best_for": ["viral reels", "pop", "wrapped", "photo edit", "R&B"]
+  },
+  "wrapped-artist-persona": {
+    "name": "Wrapped Sound-Era Persona Slide",
+    "description": "Vibrant personality card pairing a glowing circular aura portrait, SOUND ERA badge, word-pop synced lyrics, and 4-bar audio stats.",
+    "best_for": ["wrapped", "indie pop", "tiktok", "storytelling"]
+  },
+  "ios-lockscreen-player": {
+    "name": "iOS 18 Lockscreen Wallpaper Player",
+    "description": "Authentic iOS lockscreen pairing a 02:17 clock over a custom portrait wallpaper, glowing lyric notification card, and frosted Now Playing dock.",
+    "best_for": ["romantic", "R&B", "galau", "aesthetic reels", "pop"]
+  },
+  "apple-music-sing-cover": {
+    "name": "Apple Music Blurred Cover & Sing",
+    "description": "Lush blurred photo backdrop with floating square cover art, animated track bar, and oversized word-by-word glowing Apple Music Sing lyrics.",
+    "best_for": ["karaoke", "pop", "ballad", "R&B", "mainstream"]
+  },
+  "vogue-magazine-cover": {
+    "name": "Editorial Fashion Magazine Cover",
+    "description": "High-fashion magazine front cover (LYTUNE ISSUE 09) layering high-contrast serif headlines and synced lyrics over a framed portrait photo + barcode.",
+    "best_for": ["editorial", "fashion", "portrait", "indie", "hip-hop"]
+  },
+  "kpop-hologram-photocard": {
+    "name": "K-Pop 3D Holographic Photocard",
+    "description": "Collectors rounded photocard tilting smoothly in 3D perspective with rainbow holographic foil shimmer sweep, star deco, and synced lyric badge.",
+    "best_for": ["K-pop", "idol", "pop", "fandom edit", "aesthetic"]
+  },
+  "y2k-cyber-digicam": {
+    "name": "Y2K CyberShot Digicam LCD",
+    "description": "Nostalgic 2000s digital camera LCD viewfinder with green AF focus brackets, FINE 5.0MP readout, orange date stamp over photo, and subtitle lyrics.",
+    "best_for": ["Y2K", "nostalgia", "city pop", "indie", "memories"]
+  },
+  "kodak-film-contact": {
+    "name": "35mm Kodak Film Strip Roll",
+    "description": "Perforated analog film strip roll featuring dual photo exposures with frame numbers, light-leak glow, and warm cinema subtitle lyrics.",
+    "best_for": ["film", "indie folk", "acoustic", "nostalgia", "ballad"]
+  },
+  "scrapbook-ransom-collage": {
+    "name": "Paper Cutout Zine & Tape Collage",
+    "description": "Tactile indie scrapbook collage pairing a masking-taped tilted photo print, cutout highlight lyric tiles, and inked artist stamp.",
+    "best_for": ["indie pop", "punk", "alt", "collage", "aesthetic"]
+  },
+  "newspaper-front-headline": {
+    "name": "Vintage Broadsheet Front Page",
+    "description": "Editorial newspaper front page (THE MIDNIGHT CHRONICLE) displaying a framed feature photo, bold serif lyric headline, and edition metadata.",
+    "best_for": ["storytelling", "acoustic", "indie rock", "editorial"]
+  },
+  "vinyl-gatefold-sleeve": {
+    "name": "Vinyl Record Emerging from Sleeve",
+    "description": "Square photo album sleeve with a grooved vinyl disc sliding halfway out and spinning smoothly to BPM above warm synced liner lyrics.",
+    "best_for": ["vinyl", "lo-fi", "jazzhop", "soul", "classic"]
+  },
+  "museum-gallery-plaque": {
+    "name": "Fine-Art Museum Frame & Placard",
+    "description": "Spotlighted gallery wall showcasing a matted museum photo frame above a crisp exhibition placard with serif synced lyrics and track provenance.",
+    "best_for": ["classical", "ambient", "ballad", "fine art", "indie"]
+  },
+  "spotify-canvas-loop": {
+    "name": "Full-Bleed Vertical Canvas Story",
+    "description": "Full-bleed 9:16 photo Canvas with smooth Ken Burns zoom, deep vignette gradient, bold floating synced lyrics, and bottom scrub bar.",
+    "best_for": ["reggaeton", "pop", "chill", "spotify canvas", "viral"]
+  },
+  "polaroid-clothesline-drop": {
+    "name": "Hanging Instant Photo Memory",
+    "description": "Swaying instant-film photo clipped to a warm string line with handwritten-feel caption lyrics and golden-hour ambient glow.",
+    "best_for": ["memories", "acoustic", "romantic", "folk", "galau"]
+  },
+  "couple-chat-wallpaper": {
+    "name": "Photo Wallpaper + Glass Chat Bubbles",
+    "description": "Dimmed custom photo wallpaper behind frosted-glass midnight chat bubbles exchanging word-synced lyrics and live voice waveform.",
+    "best_for": ["couple", "romantic", "R&B", "galau", "midnight"]
+  },
+  "festival-tour-poster": {
+    "name": "Concert Lineup & Tour Poster",
+    "description": "Bold Swiss music-festival poster framing the central photo with WORLD TOUR banner, oversized chorus headline lyrics, and ticket barcode.",
+    "best_for": ["rock", "EDM", "pop", "hype", "live tour"]
+  },
+  "vhs-camcorder-memory": {
+    "name": "1998 VHS Home-Video Memory",
+    "description": "Retro VHS tape playback HUD (PLAY ▶, SLP, DEC 06 1998) with subtle tracking scanlines over your photo and classic yellow broadcast subtitles.",
+    "best_for": ["retro", "synthwave", "lo-fi", "90s", "nostalgia"]
+  },
+  "cd-jewel-case-insert": {
+    "name": "Y2K Clear CD Jewel Case Booklet",
+    "description": "Transparent polycarbonate CD jewel case with ridged left spine hinge framing cover photo, spinning mini disc badge, and liner-note lyrics.",
+    "best_for": ["Y2K", "alt rock", "pop punk", "R&B", "2000s"]
+  },
+  "pinterest-moodboard-grid": {
+    "name": "Aesthetic Bento Moodboard Collage",
+    "description": "Curated vertical bento moodboard pairing a tall portrait photo tile, palette swatch chip, BPM telemetry card, and bold lyric block.",
+    "best_for": ["aesthetic", "dream pop", "indie", "pinterest", "chill"]
+  },
+  "cinema-imax-poster": {
+    "name": "Theatrical Movie Poster & Credits",
+    "description": "IMAX theatrical film poster framing a dramatic portrait photo with top critic laurels, italic widescreen lyric tagline, and billing block.",
+    "best_for": ["soundtrack", "cinematic", "orchestral", "ballad", "epic"]
   }
 }

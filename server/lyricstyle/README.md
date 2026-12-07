@@ -4,8 +4,8 @@ Mesin video lirik ZaveDown dengan **tiga engine**:
 
 | Engine (`id`) | Isi | Renderer |
 |---|---|---|
-| `kode` | **90 varian** tulis-kode × **30 tema** × **8 efek kamera** | Chrome headless (`studio.mjs`) |
-| `sinema` | 3 preset monitor 3D kinetic typography (maks 10 detik) | Chrome headless, WebGL |
+| `kode` | **90 varian** tulis-kode (dari 110 di repo; 20 varian foto disembunyikan) × **40 tema** × **8 efek kamera** | Chrome headless (`studio.mjs`) |
+| `sinema` | 3 preset monitor 3D kinetic typography (maks 12 detik, tanpa GPU) | Chrome headless, WebGL |
 | `cepat` | 36 gaya ringan (6 palet × 3 layout × 2 efek) | PIL + ffmpeg, tanpa browser |
 
 Id engine versi lama tetap diterima sebagai alias supaya APK versi sebelumnya
@@ -30,7 +30,7 @@ Jauh di bawah target 15-30 menit. Batas keras durasi 120 detik.
 ## Endpoint
 
 - `GET  /lyricstyle/api/catalog` -> `{engines:[{id,kind,label,note,variants[],themes[],fx[]}]}`
-  (`kode` 90 varian + 30 tema + 8 fx, `sinema` 3 preset, `cepat` 36 gaya)
+  (`kode` 90 varian + 40 tema + 8 fx, `sinema` 3 preset, `cepat` 36 gaya)
 - `GET  /lyricstyle/api/styles` -> katalog `lite` versi lama `{styles:[{id,palette,layout,fx}]}`
 - `POST /lyricstyle/api/audio` -> upload lagu, body = file (<=32 MB) -> `{audio,duration}`
 - `POST /lyricstyle/api/youtube` -> ambil lagu + lirik dari link YouTube

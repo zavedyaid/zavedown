@@ -1018,5 +1018,155 @@
       "particles": "matrix_rain",
       "code_language": "ts"
     }
+  },
+  "wrapped-acid-lime": {
+    "theme": "wrapped-acid-lime",
+    "default_variant": "wrapped-aura-photo",
+    "palette": {
+      "bg": "#090a0f",
+      "surface": "#131620",
+      "text": "#f8fafc",
+      "accent": "#b8ff01",
+      "secondary_accent": "#ff3b9a",
+      "muted": "#94a3b8",
+      "syntax": { "kw": "#ff3b9a", "fn": "#b8ff01", "id": "#fde047", "prop": "#38bdf8", "str": "#d9f99d", "num": "#fb923c", "cmt": "#64748b" }
+    },
+    "typography": { "primary_font": "Space Mono", "accent_font": "Syne", "weight": 800, "letter_spacing": "-0.02em", "line_height": 1.4 },
+    "motion": { "curve": "cubic-bezier(0.16, 1, 0.3, 1)", "beat_pulse": 0.075, "particles": "liquid_blobs", "code_language": "ts" }
+  },
+  "wrapped-ultraviolet-aura": {
+    "theme": "wrapped-ultraviolet-aura",
+    "default_variant": "wrapped-artist-persona",
+    "palette": {
+      "bg": "#0e0718",
+      "surface": "#190e2b",
+      "text": "#f5f3ff",
+      "accent": "#c084fc",
+      "secondary_accent": "#fb7185",
+      "muted": "#a78bfa",
+      "syntax": { "kw": "#fb7185", "fn": "#c084fc", "id": "#fde047", "prop": "#38bdf8", "str": "#f5d0fe", "num": "#fb923c", "cmt": "#7c3aed" }
+    },
+    "typography": { "primary_font": "JetBrains Mono", "accent_font": "Plus Jakarta Sans", "weight": 800, "letter_spacing": "-0.02em", "line_height": 1.45 },
+    "motion": { "curve": "cubic-bezier(0.22, 1, 0.36, 1)", "beat_pulse": 0.065, "particles": "liquid_blobs", "code_language": "ts" }
+  },
+  "wrapped-tangerine-pop": {
+    "theme": "wrapped-tangerine-pop",
+    "default_variant": "festival-tour-poster",
+    "palette": {
+      "bg": "#140b07",
+      "surface": "#22130c",
+      "text": "#fff7ed",
+      "accent": "#ff6b2c",
+      "secondary_accent": "#facc15",
+      "muted": "#fdba74",
+      "syntax": { "kw": "#ff6b2c", "fn": "#facc15", "id": "#fed7aa", "prop": "#fb923c", "str": "#fde68a", "num": "#f43f5e", "cmt": "#9a3412" }
+    },
+    "typography": { "primary_font": "Space Mono", "accent_font": "Syne", "weight": 800, "letter_spacing": "-0.02em", "line_height": 1.4 },
+    "motion": { "curve": "cubic-bezier(0.16, 1, 0.3, 1)", "beat_pulse": 0.075, "particles": "floating_bokeh", "code_language": "ts" }
+  },
+  "vogue-ivory-noir": {
+    "theme": "vogue-ivory-noir",
+    "default_variant": "vogue-magazine-cover",
+    "palette": {
+      "bg": "#0c0c0e",
+      "surface": "#17171b",
+      "text": "#fafaf9",
+      "accent": "#e5c185",
+      "secondary_accent": "#d6d3d1",
+      "muted": "#a8a29e",
+      "syntax": { "kw": "#e5c185", "fn": "#fafaf9", "id": "#d6d3d1", "prop": "#a8a29e", "str": "#fde68a", "num": "#fb923c", "cmt": "#78716c" }
+    },
+    "typography": { "primary_font": "Courier Prime", "accent_font": "Fraunces", "weight": 700, "letter_spacing": "-0.01em", "line_height": 1.5 },
+    "motion": { "curve": "cubic-bezier(0.25, 1, 0.5, 1)", "beat_pulse": 0.035, "particles": "film_grain", "code_language": "ts" }
+  },
+  "kodak-portra-warm": {
+    "theme": "kodak-portra-warm",
+    "default_variant": "kodak-film-contact",
+    "palette": {
+      "bg": "#16110d",
+      "surface": "#241c15",
+      "text": "#fef3c7",
+      "accent": "#f59e0b",
+      "secondary_accent": "#fb923c",
+      "muted": "#d6b88c",
+      "syntax": { "kw": "#f59e0b", "fn": "#fbbf24", "id": "#fef3c7", "prop": "#fb923c", "str": "#fde68a", "num": "#f97316", "cmt": "#92400e" }
+    },
+    "typography": { "primary_font": "Courier Prime", "accent_font": "Fraunces", "weight": 700, "letter_spacing": "0em", "line_height": 1.5 },
+    "motion": { "curve": "cubic-bezier(0.25, 1, 0.5, 1)", "beat_pulse": 0.04, "particles": "film_grain", "code_language": "ts" }
+  },
+  "kpop-pastel-holo": {
+    "theme": "kpop-pastel-holo",
+    "default_variant": "kpop-hologram-photocard",
+    "palette": {
+      "bg": "#0d1021",
+      "surface": "#171c36",
+      "text": "#fdf2f8",
+      "accent": "#f9a8d4",
+      "secondary_accent": "#7dd3fc",
+      "muted": "#cbd5e1",
+      "syntax": { "kw": "#f9a8d4", "fn": "#7dd3fc", "id": "#fde047", "prop": "#c4b5fd", "str": "#fbcfe8", "num": "#a5f3fc", "cmt": "#64748b" }
+    },
+    "typography": { "primary_font": "JetBrains Mono", "accent_font": "Plus Jakarta Sans", "weight": 800, "letter_spacing": "-0.02em", "line_height": 1.45 },
+    "motion": { "curve": "cubic-bezier(0.22, 1, 0.36, 1)", "beat_pulse": 0.06, "particles": "liquid_blobs", "code_language": "ts" }
+  },
+  "y2k-chrome-silver": {
+    "theme": "y2k-chrome-silver",
+    "default_variant": "y2k-cyber-digicam",
+    "palette": {
+      "bg": "#0b101b",
+      "surface": "#151e30",
+      "text": "#f8fafc",
+      "accent": "#60a5fa",
+      "secondary_accent": "#e2e8f0",
+      "muted": "#94a3b8",
+      "syntax": { "kw": "#60a5fa", "fn": "#38bdf8", "id": "#e2e8f0", "prop": "#93c5fd", "str": "#bfdbfe", "num": "#facc15", "cmt": "#64748b" }
+    },
+    "typography": { "primary_font": "Space Mono", "accent_font": "Space Grotesk", "weight": 700, "letter_spacing": "-0.01em", "line_height": 1.45 },
+    "motion": { "curve": "cubic-bezier(0.22, 1, 0.36, 1)", "beat_pulse": 0.055, "particles": "monitor_dust", "code_language": "ts" }
+  },
+  "vinyl-warm-walnut": {
+    "theme": "vinyl-warm-walnut",
+    "default_variant": "vinyl-gatefold-sleeve",
+    "palette": {
+      "bg": "#17100c",
+      "surface": "#261a14",
+      "text": "#fefce8",
+      "accent": "#eab308",
+      "secondary_accent": "#f97316",
+      "muted": "#d6bfa9",
+      "syntax": { "kw": "#f97316", "fn": "#eab308", "id": "#fef08a", "prop": "#fdba74", "str": "#fde68a", "num": "#fb7185", "cmt": "#78716c" }
+    },
+    "typography": { "primary_font": "IBM Plex Mono", "accent_font": "Fraunces", "weight": 700, "letter_spacing": "-0.01em", "line_height": 1.5 },
+    "motion": { "curve": "cubic-bezier(0.25, 1, 0.5, 1)", "beat_pulse": 0.045, "particles": "floating_bokeh", "code_language": "ts" }
+  },
+  "newspaper-ink-sepia": {
+    "theme": "newspaper-ink-sepia",
+    "default_variant": "newspaper-front-headline",
+    "palette": {
+      "bg": "#121110",
+      "surface": "#1e1c1a",
+      "text": "#f5f0e6",
+      "accent": "#f59e0b",
+      "secondary_accent": "#ef4444",
+      "muted": "#a8a29e",
+      "syntax": { "kw": "#ef4444", "fn": "#f59e0b", "id": "#f5f0e6", "prop": "#d6d3d1", "str": "#fde68a", "num": "#fb923c", "cmt": "#78716c" }
+    },
+    "typography": { "primary_font": "Courier Prime", "accent_font": "Fraunces", "weight": 700, "letter_spacing": "0em", "line_height": 1.5 },
+    "motion": { "curve": "cubic-bezier(0.25, 1, 0.5, 1)", "beat_pulse": 0.035, "particles": "film_grain", "code_language": "ts" }
+  },
+  "polaroid-golden-hour": {
+    "theme": "polaroid-golden-hour",
+    "default_variant": "polaroid-clothesline-drop",
+    "palette": {
+      "bg": "#181014",
+      "surface": "#261920",
+      "text": "#fff1f2",
+      "accent": "#fb923c",
+      "secondary_accent": "#f472b6",
+      "muted": "#fda4af",
+      "syntax": { "kw": "#f472b6", "fn": "#fb923c", "id": "#fef08a", "prop": "#fda4af", "str": "#fed7aa", "num": "#c084fc", "cmt": "#9d174d" }
+    },
+    "typography": { "primary_font": "Courier Prime", "accent_font": "Instrument Serif", "weight": 600, "letter_spacing": "0em", "line_height": 1.55 },
+    "motion": { "curve": "cubic-bezier(0.22, 1, 0.36, 1)", "beat_pulse": 0.05, "particles": "floating_bokeh", "code_language": "ts" }
   }
 }
