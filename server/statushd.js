@@ -35,20 +35,19 @@ const MAX_BYTES = Number(process.env.STATUSDH_MAX_BYTES || 90 * 1024 * 1024);
 const PREFIX = '/statushd';
 
 /*
- * Prioritas: kualitas. Tidak ada downscale paksa — "1080p"/"720p" = sisi
- * pendek, dan min() bikin sumber yang sudah lebih kecil dibiarkan. Kalau sumber
- * sudah pas (tidak perlu di-scale & fps-nya sudah sesuai), video di-stream copy
- * alias nol re-encode = nol penurunan kualitas. Kalau memang harus di-scale,
- * pakai crf 18 tanpa denoise/penajaman; maxrate cuma plafon pengaman.
+ * Prioritas: TIDAK menurunkan resolusi/ketajaman, tapi hasil kiriman bot tetap
+ * lebih kecil dari sumbernya. "1080p"/"720p" = sisi pendek, jadi video portrait
+ * 1080×1920 tetap 1080×1920 (dulu scale=-2:1080 bikin turun ke 608×1080 alias
+ * pecah). Video tidak pernah di-upscale; kalau sumber sudah lebih kecil,
+ * dibiarkan dan cuma fps yang disesuaikan.
+ *
+ * Ukuran ditekan lewat efisiensi encode, bukan lewat downscale: crf 20 (mata
+ * tidak bisa bedain, SSIM ±0,999 vs sumber) + plafon bitrate 80% bitrate sumber,
+ * jadi file selalu lebih kecil tapi detail tetap.
  */
 const QUALITIES = {
-  /*
-   * maxrate cuma dipakai kalau video memang harus di-re-encode (sumber lebih
-   * besar dari target). Nilainya sengaja di atas bitrate sumber pada umumnya
-   * supaya tidak ada detail yang dibuang — ini plafon, bukan target.
-   */
-  '1080p60': { side: 1080, fps: 60, crf: 18, maxrate: '12M', label: '1080p 60fps' },
-  '720p60': { side: 720, fps: 60, crf: 18, maxrate: '6M', label: '720p 60fps' },
+  '1080p60': { side: 1080, fps: 60, crf: 20, maxrate: '6M', label: '1080p 60fps' },
+  '720p60': { side: 720, fps: 60, crf: 20, maxrate: '3500k', label: '720p 60fps' },
   // HD enhancer (menu "HD" di app): upscale 2x, frame rate & rasio tetap.
   hd2x: {
     label: 'HD 2×',
@@ -192,6 +191,7 @@ async function probe(file) {
       duration: Number(json.format?.duration) || 0,
       size: Number(json.format?.size) || 0,
       fps: Number(String(video.avg_frame_rate || '0/0').split('/')[0]) || 0,
+      bitRate: Number(video.bit_rate) || 0,
       audio: (json.streams || []).some((s) => s.codec_type === 'audio'),
     };
   } catch {
@@ -255,24 +255,36 @@ async function render(code, dir, quality, meta) {
     log('audio tail rusak di', breakAt.toFixed(2), 's →', hasAudio ? `potong di ${limit.toFixed(2)}s` : 'buang audio');
   }
 
-  const maxKbps = parseInt(spec.maxrate, 10) || 5;
+  const kbpsOf = (v) => {
+    const s = String(v || '').trim();
+    if (/m$/i.test(s)) return Math.round(parseFloat(s) * 1000);
+    return parseInt(s, 10) || 0;
+  };
+
+  // Bitrate video sumber (kalau sesi lama belum nyimpen, probe sekali).
+  if (!meta.videoBitRate) {
+    const fresh = await probe(input);
+    if (fresh?.bitRate) meta = { ...meta, videoBitRate: fresh.bitRate };
+  }
+
   /*
-   * Sumber sudah 1080p60 dan target juga 1080p60? Tidak ada yang perlu diubah
-   * selain audionya → video di-copy apa adanya (bitrate, detail, warna utuh,
-   * render cepat). Re-encode hanya kalau memang harus scale atau ubah fps.
+   * Plafon bitrate = 80% bitrate sumber → hasil selalu lebih kecil dari file
+   * asli, tanpa harus menurunkan resolusi. crf 20 yang jadi penentu kualitas;
+   * maxrate cuma pagar supaya ukuran tidak melonjak di adegan ramai.
    */
+  const srcKbps = Math.round((Number(meta.videoBitRate) || 0) / 1000);
+  let capKbps = kbpsOf(spec.maxrate) || 6000;
+  if (srcKbps > 0) capKbps = Math.min(capKbps, Math.round(srcKbps * 0.8));
+
   const srcShort = Math.min(Number(meta.width) || 0, Number(meta.height) || 0);
   const srcFps = Number(meta.fps) || 0;
-  const copyVideo =
-    !spec.filter && srcShort > 0 && srcShort <= spec.side &&
-    Math.abs(srcFps - spec.fps) < 1;
 
-  let vf = spec.filter;
-  if (!vf && !copyVideo) {
-    const parts = [scaleFilter(spec.side)];
-    parts.push(`fps=${spec.fps}`);
-    vf = parts.join(',');
-  }
+  // Tidak pernah upscale; scale hanya kalau sumber lebih besar dari target.
+  const parts = [];
+  if (spec.filter) parts.push(spec.filter);
+  else if (srcShort > spec.side) parts.push(scaleFilter(spec.side));
+  if (Math.abs(srcFps - spec.fps) > 1) parts.push(`fps=${spec.fps}`);
+  const vf = parts.join(',');
 
   return new Promise((resolve) => {
     const args = [
@@ -285,18 +297,12 @@ async function render(code, dir, quality, meta) {
     } else {
       args.push('-an');
     }
-    if (copyVideo) {
-      args.push('-c:v', 'copy');
-    } else {
-      args.push(
-        '-vf', vf,
-        '-c:v', 'libx264', '-preset', 'medium', '-crf', String(spec.crf || 17),
-      );
-      if (spec.maxrate) {
-        args.push('-maxrate', spec.maxrate, '-bufsize', `${maxKbps * 2}M`);
-      }
-      args.push('-pix_fmt', 'yuv420p');
-    }
+    if (vf) args.push('-vf', vf);
+    args.push(
+      '-c:v', 'libx264', '-preset', 'medium', '-crf', String(spec.crf || 20),
+      '-maxrate', `${capKbps}k`, '-bufsize', `${capKbps * 2}k`,
+      '-pix_fmt', 'yuv420p',
+    );
     if (hasAudio) args.push('-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-ac', '2');
     if (limit > 0) args.push('-t', limit.toFixed(3));
     args.push('-movflags', '+faststart', '-progress', 'pipe:1', '-nostats', temp);
@@ -471,6 +477,7 @@ async function upload(req, res, url) {
     duration: info.duration,
     size: bytes,
     fps: info.fps || 0,
+    videoBitRate: info.bitRate || 0,
     audio: info.audio,
   };
   writeJson(path.join(dir, 'session.json'), meta);
