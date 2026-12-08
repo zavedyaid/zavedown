@@ -435,12 +435,17 @@ function render(id, opts) {
 /** Ekspor akurat (engine AM): 240-1080p, lambat (±3,5 detik/frame di 360p). */
 async function engineRender(id, opts) {
   const dir = dirOf(id);
-  const height = Math.max(240, Math.min(1080, Math.round(opts.height || 360)));
-  const fps = Math.min(60, Math.max(12, Math.round(opts.fps || 30)));
+  // Engine asli CPU-only (~3,5 detik/frame di 360p): batasi supaya user tidak
+  // menunggu berjam-jam. Untuk durasi penuh/resolusi tinggi pakai backend cepat.
+  const height = Math.max(240, Math.min(480, Math.round(opts.height || 360)));
+  const fps = Math.min(30, Math.max(12, Math.round(opts.fps || 24)));
+  const maxMs = 6000;
+  const dur = Math.min(Number(opts.durationMs) || maxMs, maxMs);
   const out = path.join(dir, `am-${height}x${fps}.mp4`);
   const state = {
     state: 'rendering', percent: 0, backend: 'engine', height, fps,
-    durationMs: Number(opts.durationMs) || 0, startMs: Number(opts.startMs) || 0,
+    durationMs: dur, startMs: Math.min(Number(opts.startMs) || 0, Math.max(0, dur - 500)),
+    note: 'engine: maks 6 detik, 480p, 30fps',
     startedAt: new Date().toISOString(), error: null, result: null, size: 0,
   };
   jobs.set(id, state);

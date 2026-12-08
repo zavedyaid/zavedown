@@ -858,8 +858,12 @@ class _AmImportScreenState extends State<AmImportScreen> {
           ),
           const SizedBox(height: 6),
           Text(
-            'Render di server pakai canvas (bukan GPU): ±10 detik per detik video '
-            'di 1080p60, lebih cepat di 360p/720p. Hasil masuk folder Download.',
+            _backend == 'engine'
+                ? 'Mesin akurat = engine Alight Motion asli: hasil sama dengan AM, '
+                  'tapi CPU-only ±3,5 detik per frame — dibatasi 6 detik, 480p, 30fps. '
+                  'Untuk durasi penuh / 1080p60 pakai mesin Cepat.'
+                : 'Mesin cepat (canvas): ±10 detik per detik video di 1080p60, '
+                  'lebih cepat di 360p/720p. Hasil masuk folder Download.',
             style: TextStyle(fontFamily: 'DMMono', fontSize: 9.5, height: 1.5, color: sub),
           ),
         ],
