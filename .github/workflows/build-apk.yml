@@ -233,6 +233,9 @@ jobs:
             - **Postingan slide**: **download ZIP** semua foto, atau **render jadi video MP4** langsung di HP.
             - **Video player lengkap**: play/pause, geser timeline, ±10 detik, volume + mute, mode isi layar.
             - **Status HD**: upload video di app, pilih 1080p/720p 60fps, bot WhatsApp kirim hasilnya balik.
+            - **Import preset Alight Motion**: tempel link share AM atau file XML → server baca project-nya,
+              atur layer (foto/video/teks, opasitas, skala, rotasi, exposure), lalu render MP4
+              **360p/720p/1080p** dengan **30/60 fps**.
             - **Preset AM**: tempel efek gaya Alight Motion ke videomu — zoom punch, shake bass, glitch,
               VHS, flash beat, slow zoom, sway tilt, B&W cinema (plus pilihan kekuatan lembut/normal/kuat).
               Resolusi & fps video tetap seperti aslinya; dirender ffmpeg di server ZaveDown, hasilnya
