@@ -21,6 +21,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawn, execFile } = require('node:child_process');
+const amjob = require('./ampreset/amjob');
 const { promisify } = require('node:util');
 
 const execFileAsync = promisify(execFile);
@@ -555,6 +556,87 @@ function catalog(req, res) {
   });
 }
 
+/**
+ * Import preset Alight Motion: detect link/XML → preview frame → render MP4
+ * dengan pilihan resolusi/fps + edit per layer (lihat ampreset/amjob.js).
+ */
+async function handleAm(req, res, url, p, method) {
+  if (p === `${PREFIX}/api/am/detect`) {
+    if (method !== 'POST') return json(res, 405, { error: 'POST dulu' });
+    const body = await readBody(req, 256 * 1024).catch(() => null);
+    if (!body) return json(res, 400, { error: 'Body tidak terbaca' });
+    let payload = {};
+    try { payload = JSON.parse(body.toString('utf8') || '{}'); } catch {
+      return json(res, 400, { error: 'JSON tidak valid' });
+    }
+    const source = String(payload.url || '').trim();
+    if (!source) return json(res, 400, { error: 'URL preset kosong' });
+    try {
+      const project = await amjob.detect(source);
+      log('am detect', project.id, project.title, project.layers.length, 'layer');
+      return json(res, 200, { ok: true, project });
+    } catch (error) {
+      return json(res, 422, { error: error.message });
+    }
+  }
+
+  if (p === `${PREFIX}/api/am/preview`) {
+    const id = String(url.searchParams.get('id') || '').trim();
+    if (!/^[a-f0-9]{12}$/.test(id)) return json(res, 400, { error: 'id tidak valid' });
+    const at = Number(url.searchParams.get('t') || 0) || 0;
+    try {
+      const file = await amjob.preview(id, at);
+      return streamFile(req, res, file);
+    } catch (error) {
+      return json(res, 422, { error: error.message });
+    }
+  }
+
+  if (p === `${PREFIX}/api/am/render`) {
+    if (method !== 'POST') return json(res, 405, { error: 'POST dulu' });
+    const body = await readBody(req, 256 * 1024).catch(() => null);
+    if (!body) return json(res, 400, { error: 'Body tidak terbaca' });
+    let payload = {};
+    try { payload = JSON.parse(body.toString('utf8') || '{}'); } catch {
+      return json(res, 400, { error: 'JSON tidak valid' });
+    }
+    const id = String(payload.id || '').trim();
+    if (!/^[a-f0-9]{12}$/.test(id)) return json(res, 400, { error: 'id tidak valid' });
+    if (!amjob.loadProject(id)) return json(res, 404, { error: 'Project tidak dikenal' });
+    const job = await amjob.render(id, {
+      width: Number(payload.width) || 720,
+      fps: Number(payload.fps) || 30,
+      startMs: Number(payload.startMs) || 0,
+      durationMs: Number(payload.durationMs) || 0,
+      edits: payload.edits && typeof payload.edits === 'object' ? payload.edits : {},
+    });
+    return json(res, 200, { ok: true, job });
+  }
+
+  if (p === `${PREFIX}/api/am/status`) {
+    const id = String(url.searchParams.get('id') || '').trim();
+    if (!/^[a-f0-9]{12}$/.test(id)) return json(res, 400, { error: 'id tidak valid' });
+    const state = amjob.stateOf(id);
+    if (!state) return json(res, 404, { error: 'Project tidak dikenal' });
+    return json(res, 200, state);
+  }
+
+  if (p === `${PREFIX}/api/am/result`) {
+    const id = String(url.searchParams.get('id') || '').trim();
+    if (!/^[a-f0-9]{12}$/.test(id)) return json(res, 400, { error: 'id tidak valid' });
+    const found = amjob.loadProject(id);
+    if (!found) return json(res, 404, { error: 'Project tidak dikenal' });
+    const state = amjob.stateOf(id);
+    const width = Number(state?.width) || 720;
+    const fps = Number(state?.fps) || 30;
+    const file = path.join(found.dir, `out-${width}x${fps}.mp4`);
+    if (!fs.existsSync(file)) return json(res, 404, { error: 'Belum ada hasil render' });
+    return streamFile(req, res, file, { download: url.searchParams.get('download') === '1' });
+  }
+
+  return json(res, 404, { error: 'Endpoint Preset AM tidak ada' });
+}
+
 async function handle(req, res, url) {
   const p = url.pathname.replace(/\/+$/, '') || '/';
   if (!p.startsWith(PREFIX)) return false;
@@ -584,6 +666,10 @@ async function handle(req, res, url) {
     }
     if (p === `${PREFIX}/api/result`) {
       result(req, res, url);
+      return true;
+    }
+    if (p.startsWith(`${PREFIX}/api/am/`)) {
+      await handleAm(req, res, url, p, method);
       return true;
     }
     json(res, 404, { error: 'Endpoint Preset AM tidak ada' });

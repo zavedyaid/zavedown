@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>AM canvas</title>
+<style>
+  html,body{margin:0;padding:0;background:#000;overflow:hidden}
+  canvas{display:block;image-rendering:auto}
+  #splash{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;
+    color:#fff;font:600 16px system-ui;background:#000}
+</style>
+</head>
+<body>
+<div id="splash">memuat preset…</div>
+<canvas id="c"></canvas>
+<script>
+/* Renderer canvas untuk project Alight Motion (subset efek).
+ * Driver memanggil window.__seek(t) lalu menangkap screenshot halaman. */
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d', { alpha: false });
+
+let P = null;            // project JSON
+let OUT = { w: 1080, h: 1080 };
+let MEDIA = {};          // name -> {kind:'image'|'video', el, w, h}
+let EDITS = {};          // layerId -> {hidden, opacity, scale, rot, dx, dy, text, exposure}
+let ready = false;
+
+const S = () => OUT.w / P.width;                 // skala koordinat scene -> output
+const clamp01 = (x) => Math.max(0, Math.min(1, x));
+
+function hexToRgba(hex, alpha = 1) {
+  let s = String(hex || '#000').replace('#', '');
+  if (s.length === 8) {                       // #aarrggbb (format AM)
+    const a = parseInt(s.slice(0, 2), 16) / 255;
+    s = s.slice(2);
+    alpha *= a;
+  }
+  if (s.length === 3) s = s.split('').map((c) => c + c).join('');
+  const n = parseInt(s, 16) || 0;
+  return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${alpha})`;
+}
+
+/** Interpolasi properti (keyframe ternormalisasi 0..1) dengan easing linear. */
+function val(prop, u) {
+  if (!prop) return null;
+  const kf = prop.kf || [];
+  if (!kf.length) return prop.v;
+  const x = clamp01(u);
+  if (x <= kf[0].t) return kf[0].v;
+  if (x >= kf[kf.length - 1].t) return kf[kf.length - 1].v;
+  for (let i = 0; i < kf.length - 1; i++) {
+    const a = kf[i], b = kf[i + 1];
+    if (x < a.t || x > b.t) continue;
+    const span = Math.max(1e-6, b.t - a.t);
+    let r = (x - a.t) / span;
+    if (a.e && a.e.indexOf('cubicBezier') === 0) r = r * r * (3 - 2 * r); // smoothstep
+    if (Array.isArray(a.v) && Array.isArray(b.v)) {
+      return a.v.map((v, j) => v + ((b.v[j] ?? v) - v) * r);
+    }
+    return (Number(a.v) || 0) + ((Number(b.v) || 0) - (Number(a.v) || 0)) * r;
+  }
+  return kf[kf.length - 1].v;
+}
+
+function num2(v, d = 0) {
+  if (Array.isArray(v)) return [Number(v[0]) || 0, Number(v[1]) || 0];
+  const n = Number(v);
+  return [Number.isFinite(n) ? n : d, Number.isFinite(n) ? n : d];
+}
+
+/* --------------------------------------------------------------- media load */
+
+function loadMedia(list) {
+  return Promise.all(list.map((m) => new Promise((resolve) => {
+    if (m.kind === 'video') {
+      const v = document.createElement('video');
+      v.src = m.url; v.muted = true; v.playsInline = true; v.preload = 'auto';
+      v.addEventListener('loadeddata', () => {
+        MEDIA[m.name] = { kind: 'video', el: v, w: v.videoWidth || 16, h: v.videoHeight || 16 };
+        resolve();
+      });
+      v.addEventListener('error', () => { MEDIA[m.name] = { kind: 'video', el: v, w: 16, h: 16, broken: true }; resolve(); });
+      v.load();
+    } else {
+      const img = new Image();
+      img.onload = () => {
+        MEDIA[m.name] = { kind: 'image', el: img, w: img.naturalWidth || 16, h: img.naturalHeight || 16 };
+        resolve();
+      };
+      img.onerror = () => { MEDIA[m.name] = { kind: 'image', el: img, w: 16, h: 16, broken: true }; resolve(); };
+      img.src = m.url;
+    }
+  })));
+}
+
+/* -------------------------------------------------------------- efek subset */
+
+function effectById(layer, id) {
+  return (layer.effects || []).find((e) => (e.id || '').endsWith(id)) || null;
+}
+const propOf = (fx, name) => (fx && fx.props ? fx.props[name] : null);
+const fxVal = (fx, name, u, d = 0) => {
+  const p = propOf(fx, name);
+  if (!p) return d;
+  const v = val(p, u);
+  if (Array.isArray(v)) return Number(v[0]);
+  const n = Number(v);
+  return Number.isFinite(n) ? n : d;
+};
+
+/** Offset/rotasi tambahan dari efek gerak (oscillate3, swing2, spin). */
+function motionFx(layer, u, timeSec) {
+  let dx = 0, dy = 0, rot = 0;
+  const osc = layer.effects.filter((e) => e.id.endsWith('oscillate3') || e.id.endsWith('oscillate2'));
+  for (const fx of osc) {
+    const freq = fxVal(fx, 'freq', u, 0.5);
+    const mag = fxVal(fx, 'mag', u, 10);
+    const phase = fxVal(fx, 'phase', u, 0);
+    const angle = fxVal(fx, 'angle', u, 0) * Math.PI / 180;
+    const s = Math.sin((timeSec * freq + phase) * Math.PI * 2) * mag;
+    dx += Math.cos(angle) * s;
+    dy += Math.sin(angle) * s;
+  }
+  for (const fx of layer.effects) {
+    if (fx.id.endsWith('swing2')) {
+      const freq = fxVal(fx, 'freq', u, 0.5);
+      const a1 = fxVal(fx, 'a1', u, -2);
+      const a2 = fxVal(fx, 'a2', u, 2);
+      const phase = fxVal(fx, 'phase', u, 0);
+      const amp = (a1 + a2) / 2;
+      const center = (a1 - a2) / 2;
+      rot += center + Math.sin((timeSec * freq + phase) * Math.PI * 2) * amp;
+    }
+    if (fx.id.endsWith('spin')) {
+      const speed = fxVal(fx, 'speed', u, 90);
+      rot += speed * timeSec;
+    }
+    if (fx.id.endsWith('mirror')) {
+      // ditangani di drawLayer lewat flag
+    }
+  }
+  return { dx, dy, rot };
+}
+
+function fadeAlpha(layer, u) {
+  const fx = effectById(layer, 'fade');
+  if (!fx) return 1;
+  const inMs = fxVal(fx, 'inTime', u, 1) * 1000;
+  const outMs = fxVal(fx, 'outTime', u, 0) * 1000;
+  const span = Math.max(1, layer.endMs - layer.startMs);
+  const localMs = u * span;
+  let a = 1;
+  if (inMs > 0) a = Math.min(a, clamp01(localMs / inMs));
+  if (outMs > 0) a = Math.min(a, clamp01((span - localMs) / outMs));
+  return a;
+}
+
+function drawMedia(m, w, h, rounded) {
+  ctx.save();
+  if (rounded) {
+    ctx.beginPath();
+    ctx.ellipse(0, 0, w / 2, h / 2, 0, 0, Math.PI * 2);
+    ctx.clip();
+  }
+  try { ctx.drawImage(m.el, -w / 2, -h / 2, w, h); } catch (_) { /* frame belum siap */ }
+  ctx.restore();
+}
+
+/* --------------------------------------------------------------- draw layer */
+
+function drawLayer(layer, tSec) {
+  const edit = EDITS[layer.id] || {};
+  const hidden = edit.hidden || layer.visible === false;
+  if (hidden) return;
+  const ms = tSec * 1000;
+  if (ms < layer.startMs || ms > layer.endMs) return;
+
+  const u = clamp01((ms - layer.startMs) / Math.max(1, layer.endMs - layer.startMs));
+  const [lx, ly] = num2(val(layer.transform.location, u), 0);
+  let [sx, sy] = num2(val(layer.transform.scale, u) ?? [1, 1], 1);
+  const rot = Number(val(layer.transform.rotation, u) ?? 0) + motionFx(layer, u, tSec - layer.startMs / 1000).rot;
+  const motion = motionFx(layer, u, tSec - layer.startMs / 1000);
+  const baseOpacity = Number(val(layer.opacity, u) ?? 1);
+  const fade = fadeAlpha(layer, u);
+
+  sx *= 1 + (edit.scale || 0);
+  sy *= 1 + (edit.scale || 0);
+  const px = (lx + motion.dx + (edit.dx || 0)) * S();
+  const py = (ly + motion.dy + (edit.dy || 0)) * S();
+  const alpha = clamp01(baseOpacity * fade * (edit.opacity ?? 1));
+
+  let exposure = 0;
+  const expFx = effectById(layer, 'exposure');
+  if (expFx) exposure = fxVal(expFx, 'exposure', u, 0);
+  exposure += Number(edit.exposure || 0);
+
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.translate(px, py);
+  ctx.rotate(((rot + (edit.rot || 0)) * Math.PI) / 180);
+  if (effectById(layer, 'mirror')) ctx.scale(-1, 1);
+  if (exposure !== 0) {
+    const b = 1 + exposure;
+    ctx.filter = `brightness(${b.toFixed(3)}) contrast(${(1 + exposure * 0.35).toFixed(3)})`;
+  }
+
+  const media = MEDIA[layer.fill.media];
+  if (layer.text) {
+    const txt = (edit.text ?? layer.text.value ?? '').toString();
+    const size = (layer.text.size || 64) * S() * Math.sqrt(Math.max(0.2, Math.abs(sx * sy)));
+    const color = layer.text.color || '#ffffffff';
+    ctx.font = `${layer.text.bold ? '700' : '400'} ${size}px ${layer.text.font || 'sans-serif'}`;
+    ctx.fillStyle = color.startsWith('#') ? hexToRgba(color.replace(/^#(..)/, '#'), 1) : color;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    txt.split('\n').forEach((line, i) => ctx.fillText(line, 0, i * size * 1.15));
+  } else if (media && !media.broken) {
+    const tile = effectById(layer, 'tile');
+    if (tile) {
+      // Tile: gambar berulang memenuhi seluruh frame (efek paling kelihatan di preset AM).
+      const sc = fxVal(tile, 'scale', u, 1) || 1;
+      const tw = media.w * S() * Math.abs(sx) * sc;
+      const th = media.h * S() * Math.abs(sy) * sc;
+      const factor = Math.max(1, Math.ceil((OUT.w * OUT.h) / Math.max(1, tw * th)) ** 0.5);
+      const cols = Math.max(1, Math.ceil(OUT.w / tw) + 1);
+      const rows = Math.max(1, Math.ceil(OUT.h / th) + 1);
+      ctx.translate(-px, -py);
+      for (let r = -1; r <= rows; r++) {
+        for (let c = -1; c <= cols; c++) {
+          const mir = fxVal(tile, 'mirror', u, 0) > 0 && (c % 2 === 1);
+          ctx.save();
+          ctx.translate(c * tw + tw / 2, r * th + th / 2);
+          if (mir) ctx.scale(-1, 1);
+          drawMedia(media, tw, th, layer.shape === 'ellipse');
+          ctx.restore();
+        }
+      }
+      void factor;
+    } else {
+      const w = media.w * S() * sx;
+      const h = media.h * S() * sy;
+      drawMedia(media, w, h, layer.shape === 'ellipse');
+    }
+  } else if (layer.fill.kind === 'gradient' || layer.fill.color) {
+    const w = (layer.w || P.width) * S() * sx;
+    const h = (layer.h || P.height) * S() * sy;
+    ctx.fillStyle = hexToRgba(layer.fill.color || '#ffffffff');
+    ctx.beginPath();
+    if (layer.shape === 'ellipse') ctx.ellipse(0, 0, Math.abs(w) / 2, Math.abs(h) / 2, 0, 0, Math.PI * 2);
+    else ctx.rect(-Math.abs(w) / 2, -Math.abs(h) / 2, Math.abs(w), Math.abs(h));
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+/* -------------------------------------------------------------- seek & load */
+
+async function seekVideos(tSec) {
+  const jobs = [];
+  for (const layer of P.layers) {
+    if ((EDITS[layer.id] || {}).hidden) continue;
+    const m = MEDIA[layer.fill.media];
+    if (!m || m.kind !== 'video' || m.broken) continue;
+    const ms = tSec * 1000;
+    if (ms < layer.startMs || ms > layer.endMs) continue;
+    const target = Math.max(0, (ms - layer.startMs) / 1000);
+    if (Math.abs((m.el.currentTime || 0) - target) < 0.012) continue;
+    jobs.push(new Promise((resolve) => {
+      const done = () => { m.el.removeEventListener('seeked', done); resolve(); };
+      m.el.addEventListener('seeked', done);
+      try { m.el.currentTime = target; } catch (_) { resolve(); }
+      setTimeout(done, 1200);   // jangan menggantung kalau video tidak bisa seek
+    }));
+  }
+  if (jobs.length) await Promise.all(jobs);
+}
+
+function drawFrame(tSec) {
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.globalAlpha = 1;
+  ctx.filter = 'none';
+  ctx.fillStyle = P.bg ? hexToRgba(P.bg) : '#000';
+  ctx.fillRect(0, 0, OUT.w, OUT.h);
+  for (const layer of P.layers) drawLayer(layer, tSec);
+}
+
+window.__init = async (project, mediaList, outSize, edits) => {
+  P = project;
+  EDITS = edits || {};
+  OUT = outSize;
+  canvas.width = OUT.w;
+  canvas.height = OUT.h;
+  await loadMedia(mediaList);
+  ready = true;
+  document.getElementById('splash').style.display = 'none';
+  drawFrame(0);
+  return true;
+};
+
+window.__seek = async (tSec) => {
+  if (!ready) return false;
+  await seekVideos(tSec);
+  drawFrame(tSec);
+  return true;
+};
+
+window.__draw = (t) => drawFrame(t);
+window.__ready = () => ready;
+</script>
+</body>
+</html>

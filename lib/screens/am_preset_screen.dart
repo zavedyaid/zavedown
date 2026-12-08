@@ -9,11 +9,13 @@ import 'package:http/http.dart' as http;
 import 'package:video_player/video_player.dart';
 
 import '../core/theme.dart';
+import '../core/anim.dart';
 import '../core/ui.dart';
 import '../services/am_preset.dart';
 import '../services/storage.dart';
 import '../services/http_client.dart';
 import '../services/video_picker.dart';
+import 'am_import_screen.dart';
 
 /// Render Preset AM — tempel efek bergaya Alight Motion ke video sendiri.
 ///
@@ -295,6 +297,43 @@ class _AmPresetScreenState extends State<AmPresetScreen> {
                 child: ListView(
                   padding: const EdgeInsets.fromLTRB(16, 18, 16, 40),
                   children: [
+                    NeoCard(
+                      padding: const EdgeInsets.all(14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('PRESET DARI ALIGHT MOTION',
+                              style: TextStyle(
+                                  fontFamily: 'Anton',
+                                  fontSize: 16,
+                                  letterSpacing: 0.4,
+                                  color: line)),
+                          const SizedBox(height: 6),
+                          Text(
+                            'Punya preset dari app AM? Tempel link share atau file '
+                            'XML-nya, server yang baca project-nya. Layer, teks, '
+                            'dan efek bisa diatur sebelum render.',
+                            style: TextStyle(
+                                fontFamily: 'DMMono',
+                                fontSize: 10,
+                                height: 1.55,
+                                color: sub),
+                          ),
+                          const SizedBox(height: 10),
+                          NeoButton(
+                            label: 'Import preset AM',
+                            icon: Icons.cloud_download_outlined,
+                            filled: true,
+                            expand: true,
+                            onTap: busy
+                                ? null
+                                : () => Navigator.of(context)
+                                    .push(zavRoute(const AmImportScreen())),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 12),
                     NeoCard(
                       padding: const EdgeInsets.all(14),
                       child: Column(
