@@ -230,6 +230,10 @@ jobs:
               kamera**, atau **Sinema 3D**, atau 36 gaya ringan. **FPS 30/60/120**, kualitas
               **360p/720p/1080p** dengan progres render berangka. Frame dirender di server
               ZaveDown — MP4 10-60 detik jadi dalam hitungan detik sampai 2 menit.
+            - **Preset Alight Motion**: tempel link preset AM (atau XML Drive), pilih project 1:1/9:16,
+              ganti foto/video per slot, edit teks & layer, lalu render MP4. Ada dua mesin:
+              **Cepat** (canvas, 360-1080p 60fps, hitungan detik) dan **Akurat** (engine AM asli,
+              hasil identik AM, dipecah 3 segmen paralel + ETA menit/frame).
             - **Postingan slide**: **download ZIP** semua foto, atau **render jadi video MP4** langsung di HP.
             - **Video player lengkap**: play/pause, geser timeline, ±10 detik, volume + mute, mode isi layar.
             - **Status HD**: upload video di app, pilih 1080p/720p 60fps, bot WhatsApp kirim hasilnya balik.

@@ -665,10 +665,15 @@ async function engineRender(id, opts) {
             result: size > 2000 ? `/ampreset/api/am/result?id=${id}&backend=engine` : null,
             error: size > 2000 ? null : 'hasil kosong',
           });
-          for (const s of segs) fs.rmSync(s.file, { force: true });
+          for (const s of segs) {
+            fs.rmSync(s.file, { force: true });
+            // Tutup klon supaya RAM tidak menganggur sampai evict/timeout.
+            if (s.inst !== id) engineCall(`/close?id=${encodeURIComponent(s.inst)}`, {}).catch(() => {});
+          }
           log('engine render', id, height, fps, segs.length, 'segmen', size);
         } catch (error) {
           Object.assign(state, { state: 'error', error: error.message, joining: false, finishedAt: new Date().toISOString() });
+          for (const s of segs) if (s.inst !== id) engineCall(`/close?id=${encodeURIComponent(s.inst)}`, {}).catch(() => {});
         }
         writeJson(path.join(dir, 'render.json'), state);
       }
