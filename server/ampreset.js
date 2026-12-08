@@ -557,10 +557,22 @@ function catalog(req, res) {
 }
 
 /**
- * Import preset Alight Motion: detect link/XML → preview frame → render MP4
- * dengan pilihan resolusi/fps + edit per layer (lihat ampreset/amjob.js).
+ * Import preset Alight Motion:
+ *   POST /am/detect   {url}                        deteksi (engine AM)
+ *   POST /am/select   {id, project}                pilih salah satu project (mis. 1:1 / 9:16)
+ *   GET  /am/preview  ?id&t&height                 frame pratinjau (engine, akurat)
+ *   POST /am/clip     {id, startMs, durationMs}    klip pendek untuk diputar (cepat)
+ *   POST /am/media    ?id&slot  body=file          ganti foto/video di satu slot
+ *   POST /am/text     {id, layer, text}
+ *   POST /am/layer    {id, layer, kind, values}
+ *   POST /am/render   {id, width|height, fps, startMs, durationMs, backend}
+ *   GET  /am/status   ?id
+ *   GET  /am/result   ?id&backend=engine|fast
  */
 async function handleAm(req, res, url, p, method) {
+  const idOf = (v) => String(v || '').trim();
+  const OK_ID = /^[a-f0-9]{12}$/;
+
   if (p === `${PREFIX}/api/am/detect`) {
     if (method !== 'POST') return json(res, 405, { error: 'POST dulu' });
     const body = await readBody(req, 256 * 1024).catch(() => null);
@@ -573,7 +585,20 @@ async function handleAm(req, res, url, p, method) {
     if (!source) return json(res, 400, { error: 'URL preset kosong' });
     try {
       const project = await amjob.detect(source);
-      log('am detect', project.id, project.title, project.layers.length, 'layer');
+      return json(res, 200, { ok: true, project });
+    } catch (error) {
+      return json(res, 422, { error: error.message });
+    }
+  }
+
+  if (p === `${PREFIX}/api/am/select`) {
+    if (method !== 'POST') return json(res, 405, { error: 'POST dulu' });
+    const payload = await readBody(req, 64 * 1024).then((b) => JSON.parse(b.toString('utf8') || '{}')).catch(() => null);
+    if (!payload) return json(res, 400, { error: 'JSON tidak valid' });
+    const id = idOf(payload.id);
+    if (!OK_ID.test(id)) return json(res, 400, { error: 'id tidak valid' });
+    try {
+      const project = await amjob.selectProject(id, payload.project);
       return json(res, 200, { ok: true, project });
     } catch (error) {
       return json(res, 422, { error: error.message });
@@ -581,12 +606,89 @@ async function handleAm(req, res, url, p, method) {
   }
 
   if (p === `${PREFIX}/api/am/preview`) {
-    const id = String(url.searchParams.get('id') || '').trim();
-    if (!/^[a-f0-9]{12}$/.test(id)) return json(res, 400, { error: 'id tidak valid' });
+    const id = idOf(url.searchParams.get('id'));
+    if (!OK_ID.test(id)) return json(res, 400, { error: 'id tidak valid' });
     const at = Number(url.searchParams.get('t') || 0) || 0;
+    const height = Number(url.searchParams.get('height') || 720) || 720;
     try {
-      const file = await amjob.preview(id, at);
+      const file = await amjob.engineFrame(id, at, height);
       return streamFile(req, res, file);
+    } catch (error) {
+      return json(res, 422, { error: error.message });
+    }
+  }
+
+  if (p === `${PREFIX}/api/am/clip`) {
+    if (method !== 'POST') return json(res, 405, { error: 'POST dulu' });
+    const payload = await readBody(req, 64 * 1024).then((b) => JSON.parse(b.toString('utf8') || '{}')).catch(() => null);
+    if (!payload) return json(res, 400, { error: 'JSON tidak valid' });
+    const id = idOf(payload.id);
+    if (!OK_ID.test(id)) return json(res, 400, { error: 'id tidak valid' });
+    try {
+      const file = await amjob.clip(id, {
+        startMs: Number(payload.startMs) || 0,
+        durationMs: Number(payload.durationMs) || 2400,
+        height: Number(payload.height) || 360,
+        fps: Number(payload.fps) || 15,
+      });
+      return streamFile(req, res, file);
+    } catch (error) {
+      return json(res, 422, { error: error.message });
+    }
+  }
+
+  if (p === `${PREFIX}/api/am/media`) {
+    if (method !== 'POST') return json(res, 405, { error: 'POST dulu' });
+    const id = idOf(url.searchParams.get('id'));
+    const slot = String(url.searchParams.get('slot') || '').trim();
+    if (!OK_ID.test(id) || !slot) return json(res, 400, { error: 'id/slot tidak valid' });
+    let body;
+    try {
+      body = await readBody(req, 96 * 1024 * 1024);
+    } catch (error) {
+      return json(res, 413, { error: error.message });
+    }
+    if (!body || body.length < 1024) return json(res, 400, { error: 'File kosong' });
+    const dir = amjob.dirOf(id);
+    fs.mkdirSync(dir, { recursive: true });
+    const probe = await new Promise((resolve) => {
+      const chunks = body.subarray(0, 16);
+      const isPng = chunks[0] === 0x89 && chunks[1] === 0x50;
+      const isJpg = chunks[0] === 0xff && chunks[1] === 0xd8;
+      const isMp4 = chunks[4] === 0x66 && chunks[5] === 0x74 && chunks[6] === 0x79;
+      resolve(isPng ? 'png' : isJpg ? 'jpg' : isMp4 ? 'mp4' : 'bin');
+    });
+    const file = path.join(dir, `slot-${slot}-${Date.now()}.${probe}`);
+    fs.writeFileSync(file, body);
+    try {
+      const result = await amjob.replaceMedia(id, { slot, uploadPath: file });
+      return json(res, 200, { ok: true, file: path.basename(file), ...result });
+    } catch (error) {
+      return json(res, 422, { error: error.message });
+    }
+  }
+
+  if (p === `${PREFIX}/api/am/text`) {
+    if (method !== 'POST') return json(res, 405, { error: 'POST dulu' });
+    const payload = await readBody(req, 64 * 1024).then((b) => JSON.parse(b.toString('utf8') || '{}')).catch(() => null);
+    if (!payload) return json(res, 400, { error: 'JSON tidak valid' });
+    try {
+      await amjob.setText(idOf(payload.id), payload.layer, String(payload.text ?? ''));
+      return json(res, 200, { ok: true });
+    } catch (error) {
+      return json(res, 422, { error: error.message });
+    }
+  }
+
+  if (p === `${PREFIX}/api/am/layer`) {
+    if (method !== 'POST') return json(res, 405, { error: 'POST dulu' });
+    const payload = await readBody(req, 64 * 1024).then((b) => JSON.parse(b.toString('utf8') || '{}')).catch(() => null);
+    if (!payload) return json(res, 400, { error: 'JSON tidak valid' });
+    try {
+      await amjob.setLayer(idOf(payload.id), {
+        layer: payload.layer, kind: payload.kind || 'transform', values: payload.values,
+      });
+      return json(res, 200, { ok: true });
     } catch (error) {
       return json(res, 422, { error: error.message });
     }
@@ -594,42 +696,51 @@ async function handleAm(req, res, url, p, method) {
 
   if (p === `${PREFIX}/api/am/render`) {
     if (method !== 'POST') return json(res, 405, { error: 'POST dulu' });
-    const body = await readBody(req, 256 * 1024).catch(() => null);
-    if (!body) return json(res, 400, { error: 'Body tidak terbaca' });
-    let payload = {};
-    try { payload = JSON.parse(body.toString('utf8') || '{}'); } catch {
-      return json(res, 400, { error: 'JSON tidak valid' });
+    const payload = await readBody(req, 256 * 1024).then((b) => JSON.parse(b.toString('utf8') || '{}')).catch(() => null);
+    if (!payload) return json(res, 400, { error: 'JSON tidak valid' });
+    const id = idOf(payload.id);
+    if (!OK_ID.test(id)) return json(res, 400, { error: 'id tidak valid' });
+    const backend = payload.backend === 'engine' ? 'engine' : 'fast';
+    try {
+      const job = backend === 'engine'
+        ? await amjob.engineRender(id, {
+            height: Number(payload.height) || 360,
+            fps: Number(payload.fps) || 30,
+            startMs: Number(payload.startMs) || 0,
+            durationMs: Number(payload.durationMs) || 0,
+            quality: payload.quality,
+          })
+        : await amjob.render(id, {
+            width: Number(payload.width) || 720,
+            fps: Number(payload.fps) || 30,
+            startMs: Number(payload.startMs) || 0,
+            durationMs: Number(payload.durationMs) || 0,
+            edits: payload.edits && typeof payload.edits === 'object' ? payload.edits : {},
+          });
+      return json(res, 200, { ok: true, job });
+    } catch (error) {
+      return json(res, 422, { error: error.message });
     }
-    const id = String(payload.id || '').trim();
-    if (!/^[a-f0-9]{12}$/.test(id)) return json(res, 400, { error: 'id tidak valid' });
-    if (!amjob.loadProject(id)) return json(res, 404, { error: 'Project tidak dikenal' });
-    const job = await amjob.render(id, {
-      width: Number(payload.width) || 720,
-      fps: Number(payload.fps) || 30,
-      startMs: Number(payload.startMs) || 0,
-      durationMs: Number(payload.durationMs) || 0,
-      edits: payload.edits && typeof payload.edits === 'object' ? payload.edits : {},
-    });
-    return json(res, 200, { ok: true, job });
   }
 
   if (p === `${PREFIX}/api/am/status`) {
-    const id = String(url.searchParams.get('id') || '').trim();
-    if (!/^[a-f0-9]{12}$/.test(id)) return json(res, 400, { error: 'id tidak valid' });
+    const id = idOf(url.searchParams.get('id'));
+    if (!OK_ID.test(id)) return json(res, 400, { error: 'id tidak valid' });
     const state = amjob.stateOf(id);
     if (!state) return json(res, 404, { error: 'Project tidak dikenal' });
     return json(res, 200, state);
   }
 
   if (p === `${PREFIX}/api/am/result`) {
-    const id = String(url.searchParams.get('id') || '').trim();
-    if (!/^[a-f0-9]{12}$/.test(id)) return json(res, 400, { error: 'id tidak valid' });
-    const found = amjob.loadProject(id);
-    if (!found) return json(res, 404, { error: 'Project tidak dikenal' });
-    const state = amjob.stateOf(id);
-    const width = Number(state?.width) || 720;
-    const fps = Number(state?.fps) || 30;
-    const file = path.join(found.dir, `out-${width}x${fps}.mp4`);
+    const id = idOf(url.searchParams.get('id'));
+    if (!OK_ID.test(id)) return json(res, 400, { error: 'id tidak valid' });
+    const dir = amjob.dirOf(id);
+    if (!fs.existsSync(dir)) return json(res, 404, { error: 'Project tidak dikenal' });
+    const state = amjob.stateOf(id) || {};
+    const backend = url.searchParams.get('backend') === 'engine' ? 'engine' : 'fast';
+    const file = backend === 'engine'
+      ? path.join(dir, `am-${Number(state.height) || 360}x${Number(state.fps) || 30}.mp4`)
+      : path.join(dir, `out-${Number(state.width) || 720}x${Number(state.fps) || 30}.mp4`);
     if (!fs.existsSync(file)) return json(res, 404, { error: 'Belum ada hasil render' });
     return streamFile(req, res, file, { download: url.searchParams.get('download') === '1' });
   }

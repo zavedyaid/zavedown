@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'package:http/http.dart' as http;
+
 import 'http_client.dart';
 
 /// Import preset Alight Motion: link share / file XML → deteksi → edit layer →
@@ -16,23 +18,60 @@ class AmProjectApi {
     return AmProject.fromJson(project.cast<String, dynamic>());
   }
 
-  String previewUrl(String id, {int atMs = 0}) =>
-      '$base/api/am/preview?id=${Uri.encodeQueryComponent(id)}&t=$atMs';
+  String previewUrl(String id, {int atMs = 0, int height = 720}) =>
+      '$base/api/am/preview?id=${Uri.encodeQueryComponent(id)}&t=$atMs&height=$height';
+
+  /// Pilih salah satu project di dalam paket share (mis. 1:1 vs 9:16).
+  Future<AmProject> select(String id, String project) async {
+    final json = await _json('$base/api/am/select', body: {'id': id, 'project': project});
+    final p = json?['project'];
+    if (p is! Map) throw HttpError('Gagal pilih project');
+    return AmProject.fromJson(p.cast<String, dynamic>());
+  }
+
+  /// Ganti foto/video pada slot media. Body = file mentah.
+  Future<void> replaceMedia(String id, int slot, List<int> bytes, String name) async {
+    final req = http.Request(
+      'POST',
+      Uri.parse('$base/api/am/media?id=${Uri.encodeQueryComponent(id)}&slot=$slot'),
+    );
+    req.headers['Content-Type'] = 'application/octet-stream';
+    req.bodyBytes = bytes;
+    final res = await httpClient.send(req).timeout(const Duration(minutes: 5));
+    final text = await res.stream.bytesToString();
+    if (res.statusCode != 200) {
+      throw HttpError(_errorOf(text) ?? 'Ganti media gagal (${res.statusCode})', res.statusCode);
+    }
+  }
+
+  String clipUrl(String id) => '$base/api/am/clip';
+
+  Future<void> setText(String id, String layer, String text) =>
+      _json('$base/api/am/text', body: {'id': id, 'layer': layer, 'text': text}).then((_) {});
+
+  Future<void> setLayer(String id, String layer, String kind, Map<String, dynamic> values) =>
+      _json('$base/api/am/layer',
+              body: {'id': id, 'layer': layer, 'kind': kind, 'values': values})
+          .then((_) {});
 
   Future<AmJob> render(
     String id, {
     int width = 720,
+    int height = 0,
     int fps = 30,
     int startMs = 0,
     int durationMs = 0,
+    String backend = 'fast',
     Map<String, dynamic> edits = const {},
   }) async {
     final json = await _json('$base/api/am/render', body: {
       'id': id,
       'width': width,
+      'height': height,
       'fps': fps,
       'startMs': startMs,
       'durationMs': durationMs,
+      'backend': backend,
       'edits': edits,
     });
     return AmJob.fromJson(json?['job'] as Map<String, dynamic>? ?? const {});
@@ -43,8 +82,8 @@ class AmProjectApi {
     return AmJob.fromJson(json ?? const {});
   }
 
-  String resultUrl(String id, {bool download = false}) =>
-      '$base/api/am/result?id=${Uri.encodeQueryComponent(id)}'
+  String resultUrl(String id, {bool download = false, String backend = 'fast'}) =>
+      '$base/api/am/result?id=${Uri.encodeQueryComponent(id)}&backend=$backend'
       '${download ? '&download=1' : ''}';
 
   Future<Map<String, dynamic>?> _json(String url, {Map<String, dynamic>? body}) async {
@@ -114,6 +153,47 @@ class AmLayer {
       );
 }
 
+class AmProjectChoice {
+  const AmProjectChoice({required this.name, required this.title, this.selected = false});
+
+  final String name;
+  final String title;
+  final bool selected;
+
+  factory AmProjectChoice.fromJson(Map<String, dynamic> j) => AmProjectChoice(
+        name: (j['name'] ?? '').toString(),
+        title: (j['title'] ?? '').toString(),
+        selected: j['selected'] == true,
+      );
+}
+
+class AmMediaSlot {
+  const AmMediaSlot({
+    required this.index,
+    required this.id,
+    required this.name,
+    required this.kind,
+    this.replaceable = true,
+  });
+
+  final int index;
+  final String id;
+  final String name;
+  final String kind; // video | image | other
+  final bool replaceable;
+
+  bool get isVideo => kind == 'video';
+  bool get isImage => kind == 'image';
+
+  factory AmMediaSlot.fromJson(Map<String, dynamic> j) => AmMediaSlot(
+        index: (j['index'] as num?)?.toInt() ?? 0,
+        id: (j['id'] ?? '').toString(),
+        name: (j['name'] ?? '').toString(),
+        kind: (j['kind'] ?? 'other').toString(),
+        replaceable: j['replaceable'] != false,
+      );
+}
+
 class AmProject {
   const AmProject({
     required this.id,
@@ -124,6 +204,10 @@ class AmProject {
     required this.durationMs,
     this.audio = false,
     this.layers = const [],
+    this.projects = const [],
+    this.slots = const [],
+    this.selectedProject,
+    this.canvasReady = false,
   });
 
   final String id;
@@ -134,6 +218,12 @@ class AmProject {
   final int durationMs;
   final bool audio;
   final List<AmLayer> layers;
+  final List<AmProjectChoice> projects;
+  final List<AmMediaSlot> slots;
+  final String? selectedProject;
+  final bool canvasReady;
+
+  bool get hasChoices => projects.length > 1;
 
   int get durationSec => (durationMs / 1000).round();
 
@@ -149,6 +239,16 @@ class AmProject {
             .whereType<Map>()
             .map((e) => AmLayer.fromJson(e.cast<String, dynamic>()))
             .toList(),
+        projects: ((j['projects'] as List?) ?? const [])
+            .whereType<Map>()
+            .map((e) => AmProjectChoice.fromJson(e.cast<String, dynamic>()))
+            .toList(),
+        slots: ((j['slots'] as List?) ?? const [])
+            .whereType<Map>()
+            .map((e) => AmMediaSlot.fromJson(e.cast<String, dynamic>()))
+            .toList(),
+        selectedProject: j['selectedProject']?.toString(),
+        canvasReady: j['canvasReady'] == true,
       );
 }
 

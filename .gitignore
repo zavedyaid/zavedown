@@ -55,4 +55,6 @@ key.properties
 
 # Studio Lirik (server/lyricstyle): spool render + venv python
 server/.spool/
+# Engine AM (am-render native, 70 MB) diunduh terpisah, bukan sumber repo
+server/ampreset/engine/
 server/lyricstyle/.venv/

@@ -60,9 +60,11 @@ void main() {
   test('URL preview & result membawa id', () {
     const api = AmProjectApi(base: 'https://contoh.test/ampreset');
     expect(api.previewUrl('abc123def456', atMs: 1200),
-        'https://contoh.test/ampreset/api/am/preview?id=abc123def456&t=1200');
+        'https://contoh.test/ampreset/api/am/preview?id=abc123def456&t=1200&height=720');
     expect(api.resultUrl('abc123def456'),
-        'https://contoh.test/ampreset/api/am/result?id=abc123def456');
+        'https://contoh.test/ampreset/api/am/result?id=abc123def456&backend=fast');
     expect(api.resultUrl('abc123def456', download: true), endsWith('&download=1'));
+    expect(api.resultUrl('abc123def456', backend: 'engine'),
+        contains('backend=engine'));
   });
 }

@@ -1,15 +1,25 @@
 'use strict';
 
 /**
- * Pekerjaan "Preset AM import": resolve link → parse → unduh media → preview →
- * render MP4 (360p-1080p, 30-60fps) dengan driver `amrender.mjs` (Chrome canvas).
+ * Import preset Alight Motion.
  *
- * Semua artefak disimpan per sumber di spool supaya detect/preview/render kedua
- * kali tidak mengulang unduhan media:
- *   <SPOOL>/am/<id>/project.json   hasil parse
- *   <SPOOL>/am/<id>/media/*        media dari resolver
- *   <SPOOL>/am/<id>/preview-<t>.png
- *   <SPOOL>/am/<id>/out-<w>x<h>-<fps>.mp4
+ * Dua backend yang saling melengkapi:
+ *
+ *  - `engine` (am-render asli, `engine-service.mjs`): hasil identik dengan AM.
+ *    Dipakai untuk deteksi project (paket share bisa berisi >1 project, mis.
+ *    1:1 dan 9:16), pratinjau satu frame, ganti foto/video, edit teks, dan
+ *    render "akurat". CPU-only: ±3,5 detik per frame di 360p.
+ *  - `fast` (canvas sendiri, `amrender.mjs`): cepat (detik), dipakai untuk klip
+ *    pratinjau yang bisa diputar dan ekspor panjang 360-1080p 30/60fps.
+ *
+ * Artefak per sumber:
+ *   <SPOOL>/am/<id>/summary.json   hasil deteksi (engine)
+ *   <SPOOL>/am/<id>/project.json   hasil parse XML (canvas)
+ *   <SPOOL>/am/<id>/media/*        media asli
+ *   <SPOOL>/am/<id>/frame-*.png    pratinjau (engine)
+ *   <SPOOL>/am/<id>/clip-*.mp4     klip putar (canvas)
+ *   <SPOOL>/am/<id>/out-*.mp4      ekspor cepat (canvas)
+ *   <SPOOL>/am/<id>/am-*.mp4       ekspor akurat (engine)
  */
 
 const fs = require('node:fs');
@@ -22,6 +32,7 @@ const { resolveXml, parseProject } = require('./amproject');
 const ROOT = process.env.AMPRESET_DIR_WORK || path.join(__dirname, '..', '.spool', 'ampreset');
 const AM_ROOT = path.join(ROOT, 'am');
 const DRIVER = path.join(__dirname, 'amrender.mjs');
+const ENGINE_URL = (process.env.AM_ENGINE_URL || 'http://127.0.0.1:3560').replace(/\/+$/, '');
 const MAX_MEDIA = 120 * 1024 * 1024;
 const CHROME = process.env.CHROME_BIN || '/root/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome';
 
@@ -45,6 +56,7 @@ const log = (...a) => console.log('[ampreset-am]', ...a);
 
 const idOf = (url) => crypto.createHash('sha1').update(String(url)).digest('hex').slice(0, 12);
 const dirOf = (id) => path.join(AM_ROOT, id);
+const pkey = () => crypto.randomBytes(4).toString('hex');
 
 function readJson(file) {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; }
@@ -54,9 +66,21 @@ function writeJson(file, v) {
   fs.renameSync(`${file}.tmp`, file);
 }
 
-function mediaUrlFor(pid, name) {
-  return `https://am.zervida.my.id/api/link/${encodeURIComponent(pid)}/media/${encodeURIComponent(name)}`;
+async function engineCall(p, body) {
+  const res = await fetch(`${ENGINE_URL}${p}`, {
+    method: body === undefined ? 'GET' : 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const text = await res.text();
+  let json = {};
+  try { json = JSON.parse(text); } catch { /* bukan JSON */ }
+  if (!res.ok) throw new Error(json.error || `engine ${res.status}`);
+  return json;
 }
+
+const mediaUrlFor = (pid, name) =>
+  `https://am.zervida.my.id/api/link/${encodeURIComponent(pid)}/media/${encodeURIComponent(name)}`;
 
 async function downloadMedia(url, dest) {
   const res = await fetch(url, { headers: { 'User-Agent': 'ZaveDown/1.0' } });
@@ -67,55 +91,33 @@ async function downloadMedia(url, dest) {
   return buf.length;
 }
 
-/** Ringkasan yang dikirim ke app setelah "detect". */
-function summary(id, project) {
-  return {
-    id,
-    title: project.title,
-    width: project.width,
-    height: project.height,
-    fps: project.fps,
-    durationMs: project.durationMs,
-    bg: project.bg,
-    source: project.source,
-    media: project.media.map((m) => ({ name: m.name, type: m.type, durationMs: m.durationMs })),
-    audio: !!project.audio,
-    layers: project.layers.map((l) => ({
-      id: l.id,
-      type: l.type,
-      name: l.name || layerLabel(l),
-      startMs: l.startMs,
-      endMs: l.endMs,
-      shape: l.shape,
-      hasMedia: !!l.fill.media,
-      mediaType: (project.media.find((m) => m.name === l.fill.media) || {}).type || null,
-      text: l.text ? l.text.value : null,
-      effects: l.effects.map((e) => e.id.split('.').pop()),
-    })),
-  };
+/* ------------------------------------------------------------------ detect */
+
+const mediaKind = (type) => {
+  const t = String(type || '');
+  if (/video/i.test(t)) return 'video';
+  if (/image|photo|png|jpe?g|webp/i.test(t)) return 'image';
+  return 'other';
+};
+
+function layerKind(l) {
+  const t = String(l.type || '');
+  if (t === 'text' || t === 'text_old') return 'teks';
+  if (t === 'nullobj' || t === 'null') return 'null';
+  if (l.slotId != null || l.media || l.mediaName) return 'media';
+  return 'shape';
 }
 
-function layerLabel(l) {
-  if (l.text) return l.text.value.slice(0, 28);
-  if (l.fill.media) return l.fill.media.split('.').slice(-2).join('.').slice(0, 28);
-  if (l.type === 'null') return 'Null (penggerak)';
-  return `${l.shape} ${l.fill.kind}`;
-}
-
-/** Detect: resolve link/XML lalu siapkan project + media. Idempotent per URL. */
-async function detect(source) {
-  const id = idOf(source);
+/** Data canvas (parse XML + media) dipakai backend `fast`. */
+async function prepareCanvas(id, source) {
   const dir = dirOf(id);
-  const cached = readJson(path.join(dir, 'project.json'));
-  if (cached) return summary(id, cached);
-
-  const resolved = await resolveXml(source);
-  const project = parseProject(resolved.xml, resolved);
-  fs.mkdirSync(path.join(dir, 'media'), { recursive: true });
-  writeJson(path.join(dir, 'project.json'), project);
-  fs.writeFileSync(path.join(dir, 'source.txt'), String(source));
-
-  if (resolved.pid) {
+  if (readJson(path.join(dir, 'project.json'))) return;
+  try {
+    const resolved = await resolveXml(source);
+    const project = parseProject(resolved.xml, resolved);
+    fs.mkdirSync(path.join(dir, 'media'), { recursive: true });
+    writeJson(path.join(dir, 'project.json'), project);
+    if (!resolved.pid) return;
     for (const m of project.media) {
       const dest = path.join(dir, 'media', m.name);
       if (fs.existsSync(dest) && fs.statSync(dest).size > 0) continue;
@@ -126,15 +128,148 @@ async function detect(source) {
         log('media gagal', m.name, error.message);
       }
     }
+  } catch (error) {
+    log('canvas prepare gagal', error.message);
   }
-  return summary(id, project);
 }
 
-function loadProject(id) {
+async function detect(source) {
+  const id = idOf(source);
+  const dir = dirOf(id);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'source.txt'), String(source));
+
+  const cached = readJson(path.join(dir, 'summary.json'));
+  if (cached) return cached;
+
+  const snap = await engineCall('/load', { id, source });
+  const state = snap.state || {};
+  const projects = (snap.projects || []).map((p) => ({ name: p.name, title: p.title, selected: !!p.selected }));
+  const layers = (snap.layers || []).map((l, i) => ({
+    key: l.key || String(i),
+    id: l.id || String(i),
+    name: l.name || l.text || `${layerKind(l)} ${i + 1}`,
+    kind: layerKind(l),
+    startMs: l.startMs ?? 0,
+    endMs: l.endMs ?? state.durationMs ?? 0,
+    visible: l.visible !== false,
+    text: l.text ?? null,
+    slotId: l.slotId ?? null,
+    media: l.media ?? l.mediaName ?? null,
+    effects: (l.effects || []).length,
+  }));
+  const slots = (snap.slots || []).map((s, i) => ({
+    index: s.index ?? i,
+    id: String(s.id ?? s.index ?? i),
+    name: s.name || '',
+    type: s.type || '',
+    kind: mediaKind(s.type),
+    replaceable: s.isReplaceable !== false,
+  }));
+
+  const summary = {
+    id,
+    title: state.title || 'Preset AM',
+    width: state.width || 1080,
+    height: state.height || 1920,
+    fps: state.fps || 30,
+    durationMs: state.durationMs || 0,
+    bg: '#000000',
+    audio: !!state.hasAudio,
+    projects,
+    selectedProject: (projects.find((p) => p.selected) || projects[0] || {}).name || null,
+    layers,
+    slots,
+    texts: (snap.texts || []).map((t, i) => ({ key: t.key || String(i), text: t.text || '' })),
+    canvasReady: fs.existsSync(path.join(dir, 'project.json')),
+  };
+  writeJson(path.join(dir, 'summary.json'), summary);
+
+  // Data canvas untuk klip/ekspor cepat (di belakang layar, tidak menahan respons).
+  prepareCanvas(id, source).catch(() => {});
+
+  log('detect', id, summary.title, layers.length, 'layer', slots.length, 'slot');
+  return summary;
+}
+
+async function selectProject(id, project) {
+  const dir = dirOf(id);
+  const snap = await engineCall('/select', { id, project });
+  const prev = readJson(path.join(dir, 'summary.json')) || {};
+  const state = snap.state || {};
+  const summary = {
+    ...prev,
+    title: state.title || prev.title,
+    width: state.width || prev.width,
+    height: state.height || prev.height,
+    fps: state.fps || prev.fps,
+    durationMs: state.durationMs || prev.durationMs,
+    audio: !!state.hasAudio,
+    projects: (snap.projects || []).map((p) => ({ name: p.name, title: p.title, selected: !!p.selected })),
+    selectedProject: (snap.projects || []).find((p) => p.selected)?.name || prev.selectedProject,
+  };
+  writeJson(path.join(dir, 'summary.json'), summary);
+  return summary;
+}
+
+const summaryOf = (id) => readJson(path.join(dirOf(id), 'summary.json'));
+
+/* ------------------------------------------------------ ganti media / teks */
+
+async function replaceMedia(id, { slot, uploadPath, url }) {
+  const source = uploadPath || url;
+  if (!source) throw new Error('file media kosong');
+  await engineCall('/media', { id, slot, url: source });
+  const mapFile = path.join(dirOf(id), 'media-map.json');
+  const map = readJson(mapFile) || {};
+  map[String(slot)] = source;
+  writeJson(mapFile, map);
+
+  // Backend cepat juga ikut: klip pratinjau memakai foto/video baru.
   const dir = dirOf(id);
   const project = readJson(path.join(dir, 'project.json'));
-  if (!project) return null;
-  return { dir, project };
+  const summary = summaryOf(id) || {};
+  const slotInfo = (summary.slots || []).find((s) => String(s.index) === String(slot) || s.id === String(slot));
+  if (project && slotInfo) {
+    const target = project.media.find((m) => m.name === slotInfo.name)
+      || project.media.find((m) => m.type && slotInfo.kind === 'video' && /video/.test(m.type))
+      || null;
+    if (target) {
+      const ext = path.extname(source) || (slotInfo.kind === 'video' ? '.mp4' : '.png');
+      const local = `replaced-${pkey()}${ext}`;
+      fs.copyFileSync(source, path.join(dir, 'media', local));
+      target.name = local;
+      target.type = slotInfo.kind === 'video' ? 'video/mp4' : 'image/png';
+      for (const l of project.layers) {
+        if (l.fill && l.fill.media === slotInfo.name) l.fill.media = local;
+      }
+      writeJson(path.join(dir, 'project.json'), project);
+    }
+  }
+  return { slots: (summary.slots || []) };
+}
+
+const setText = async (id, layer, text) => {
+  await engineCall('/text', { id, layer, text });
+  return true;
+};
+
+const setLayer = async (id, body) => {
+  await engineCall('/layer', { id, ...body });
+  return true;
+};
+
+/* -------------------------------------------------------------- pratinjau */
+
+/** Satu frame dari engine asli (identik AM). ±3-4 detik per frame. */
+async function engineFrame(id, atMs, height) {
+  const dir = dirOf(id);
+  const h = Math.max(240, Math.min(1080, Math.round(height || 720)));
+  const out = path.join(dir, `frame-${h}-${Math.round(atMs / 100) * 100}.png`);
+  if (fs.existsSync(out) && fs.statSync(out).size > 2000) return out;
+  await engineCall('/frame', { id, timeMs: Math.max(0, atMs), height: h, out });
+  if (!fs.existsSync(out)) throw new Error('frame gagal dibuat');
+  return out;
 }
 
 function mediaEntries(project, dir) {
@@ -153,9 +288,7 @@ function audioFile(project, dir) {
   return fs.existsSync(file) ? file : null;
 }
 
-/* ------------------------------------------------------------------ render */
-
-function runDriver(jobPath, job) {
+function runDriver(jobPath) {
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [DRIVER, jobPath], {
       stdio: ['ignore', 'ignore', 'pipe'],
@@ -175,62 +308,68 @@ function workDir(id, tag) {
   return dir;
 }
 
-/** Preview satu frame (PNG) di waktu tertentu. */
-async function preview(id, atMs) {
-  const found = loadProject(id);
-  if (!found) throw new Error('project tidak dikenal');
-  const { dir, project } = found;
-  const key = `${Math.round(Math.max(0, atMs) / 100) * 100}`;
-  const out = path.join(dir, `preview-${key}.png`);
-  if (fs.existsSync(out) && fs.statSync(out).size > 4000) return out;
+function canvasReady(id) {
+  const dir = dirOf(id);
+  return fs.existsSync(path.join(dir, 'project.json')) && fs.existsSync(path.join(dir, 'media'));
+}
 
-  const wd = workDir(id, `prev-${key}`);
+/** Klip pendek yang bisa diputar di app (backend cepat, ±detik). */
+async function clip(id, opts = {}) {
+  if (!canvasReady(id)) throw new Error('data canvas belum siap — tunggu deteksi selesai lalu coba lagi');
+  const dir = dirOf(id);
+  const project = readJson(path.join(dir, 'project.json'));
+  const summary = summaryOf(id) || {};
+
+  const startMs = Math.max(0, Number(opts.startMs) || 0);
+  const durationMs = Math.max(600, Number(opts.durationMs) || 2400);
+  const height = Math.max(240, Math.min(720, Math.round(opts.height || 360)));
+  const fps = Math.max(10, Math.min(30, Math.round(opts.fps || 15)));
+  const key = `${Math.round(startMs)}-${Math.round(durationMs)}-${height}-${fps}`;
+  const out = path.join(dir, `clip-${key}.mp4`);
+  if (fs.existsSync(out) && fs.statSync(out).size > 2000) return out;
+
+  const wd = workDir(id, `clip-${pkey()}`);
+  const totalMs = Math.min(Number(summary.durationMs) || project.durationMs, startMs + durationMs);
   const job = {
     project,
     mediaDir: path.join(dir, 'media'),
     media: mediaEntries(project, dir),
     out,
-    preview: out,
-    previewAt: Number(key),
-    width: 900,
-    height: Math.round((900 * project.height) / project.width),
-    fps: 30,
-    durationMs: Math.min(project.durationMs, 1800),
-    startMs: 0,
-    audio: null,
+    width: height,
+    height: Math.round((height * project.height) / project.width),
+    fps,
+    durationMs: totalMs,
+    startMs,
+    audio: audioFile(project, dir),
     edits: {},
     workRoot: wd,
   };
   const jobPath = path.join(wd, 'job.json');
   writeJson(jobPath, job);
   try {
-    await runDriver(jobPath, job);
+    await runDriver(jobPath);
   } finally {
     fs.rmSync(wd, { recursive: true, force: true });
   }
-  if (!fs.existsSync(out)) throw new Error('preview gagal dibuat');
+  if (!fs.existsSync(out)) throw new Error('klip gagal dibuat');
   return out;
 }
 
-/** Render MP4 penuh (antre satu per satu; CPU-only). */
+/** Ekspor cepat (canvas) 360-1080p 30/60fps. */
 function render(id, opts) {
-  const found = loadProject(id);
-  if (!found) return Promise.reject(new Error('project tidak dikenal'));
-  const { dir, project } = found;
+  const dir = dirOf(id);
+  const project = readJson(path.join(dir, 'project.json'));
+  if (!project) return Promise.reject(new Error('data canvas belum siap'));
 
   const width = Math.round(Math.min(1080, Math.max(360, opts.width || 720)));
   const height = Math.round((width * project.height) / project.width);
   const fps = Math.min(60, Math.max(24, Math.round(opts.fps || 30)));
-  const durationMs = Math.min(
-    Number(opts.durationMs) || project.durationMs,
-    project.durationMs,
-    60000,
-  );
+  const durationMs = Math.min(Number(opts.durationMs) || project.durationMs, project.durationMs, 60000);
   const startMs = Math.min(Number(opts.startMs) || 0, Math.max(0, durationMs - 500));
   const out = path.join(dir, `out-${width}x${fps}.mp4`);
 
   const state = {
-    state: 'queued', percent: 0, width, height, fps,
+    state: 'queued', percent: 0, backend: 'fast', width, height, fps,
     startMs, durationMs, startedAt: null, finishedAt: null, error: null, result: null, size: 0,
   };
   jobs.set(id, state);
@@ -256,7 +395,6 @@ function render(id, opts) {
     writeJson(path.join(dir, 'render.json'), state);
 
     const totalFrames = Math.max(1, Math.round(((durationMs - startMs) / 1000) * fps));
-    const framesDir = path.join(wd, 'page');  // progress dari folder frame driver
     const tick = setInterval(() => {
       try {
         const fdir = path.join(wd, 'frames');
@@ -267,12 +405,11 @@ function render(id, opts) {
           writeJson(path.join(dir, 'render.json'), state);
         }
       } catch { /* abaikan */ }
-      void framesDir;
     }, 1000);
     tick.unref?.();
 
     try {
-      await runDriver(jobPath, job);
+      await runDriver(jobPath);
       clearInterval(tick);
       const size = fs.existsSync(out) ? fs.statSync(out).size : 0;
       Object.assign(state, {
@@ -283,9 +420,7 @@ function render(id, opts) {
       });
     } catch (error) {
       clearInterval(tick);
-      Object.assign(state, {
-        state: 'error', error: error.message, finishedAt: new Date().toISOString(),
-      });
+      Object.assign(state, { state: 'error', error: error.message, finishedAt: new Date().toISOString() });
     }
     writeJson(path.join(dir, 'render.json'), state);
     fs.rmSync(wd, { recursive: true, force: true });
@@ -297,14 +432,75 @@ function render(id, opts) {
   return Promise.resolve(state);
 }
 
+/** Ekspor akurat (engine AM): 240-1080p, lambat (±3,5 detik/frame di 360p). */
+async function engineRender(id, opts) {
+  const dir = dirOf(id);
+  const height = Math.max(240, Math.min(1080, Math.round(opts.height || 360)));
+  const fps = Math.min(60, Math.max(12, Math.round(opts.fps || 30)));
+  const out = path.join(dir, `am-${height}x${fps}.mp4`);
+  const state = {
+    state: 'rendering', percent: 0, backend: 'engine', height, fps,
+    durationMs: Number(opts.durationMs) || 0, startMs: Number(opts.startMs) || 0,
+    startedAt: new Date().toISOString(), error: null, result: null, size: 0,
+  };
+  jobs.set(id, state);
+  writeJson(path.join(dir, 'render.json'), state);
+
+  try {
+    await engineCall('/render', {
+      id,
+      opts: {
+        height,
+        fps,
+        startMs: state.startMs,
+        durationMs: state.durationMs || undefined,
+        outputFile: out,
+        overwrite: true,
+        quality: opts.quality || 'high',
+      },
+    });
+  } catch (error) {
+    Object.assign(state, { state: 'error', error: error.message, finishedAt: new Date().toISOString() });
+    writeJson(path.join(dir, 'render.json'), state);
+    return state;
+  }
+
+  const timer = setInterval(async () => {
+    try {
+      const pr = await engineCall(`/progress?id=${encodeURIComponent(id)}`);
+      const job = pr.job || {};
+      state.percent = Math.min(99, Number(job.percent) || state.percent);
+      state.frames = job.frame;
+      state.totalFrames = job.totalFrames;
+      if (job.state === 'done') {
+        clearInterval(timer);
+        const size = fs.existsSync(out) ? fs.statSync(out).size : 0;
+        Object.assign(state, {
+          state: size > 2000 ? 'done' : 'error', percent: 100, size,
+          finishedAt: new Date().toISOString(),
+          result: size > 2000 ? `/ampreset/api/am/result?id=${id}&backend=engine` : null,
+          error: size > 2000 ? null : 'hasil kosong',
+        });
+      } else if (job.state === 'error') {
+        clearInterval(timer);
+        Object.assign(state, { state: 'error', error: job.error || 'render gagal', finishedAt: new Date().toISOString() });
+      }
+      writeJson(path.join(dir, 'render.json'), state);
+    } catch { /* engine sibuk */ }
+  }, 3000);
+  timer.unref?.();
+
+  return state;
+}
+
 function stateOf(id) {
-  const found = loadProject(id);
-  if (!found) return null;
   const live = jobs.get(id);
-  const persisted = readJson(path.join(found.dir, 'render.json'));
+  const persisted = readJson(path.join(dirOf(id), 'render.json'));
   return live || persisted || { state: 'idle', percent: 0 };
 }
 
 module.exports = {
-  detect, preview, render, stateOf, loadProject, dirOf, AM_ROOT, idOf,
+  detect, selectProject, summaryOf, replaceMedia, setText, setLayer,
+  engineFrame, clip, render, engineRender, stateOf,
+  dirOf, AM_ROOT, idOf, canvasReady,
 };

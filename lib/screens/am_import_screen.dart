@@ -11,6 +11,7 @@ import 'package:video_player/video_player.dart';
 import '../core/theme.dart';
 import '../core/ui.dart';
 import '../services/am_project.dart';
+import '../services/video_picker.dart';
 import '../services/storage.dart';
 import '../services/http_client.dart';
 
@@ -43,11 +44,16 @@ class _AmImportScreenState extends State<AmImportScreen> {
   Map<String, Map<String, dynamic>> _edits = {};
   File? _result;
   VideoPlayerController? _player;
+  VideoPlayerController? _clipPlayer;
+  bool _playing = false;
+  bool _busyClip = false;
+  String _backend = 'fast';
 
   @override
   void dispose() {
     _timer?.cancel();
     _player?.dispose();
+    _clipPlayer?.dispose();
     _url.dispose();
     super.dispose();
   }
@@ -64,6 +70,9 @@ class _AmImportScreenState extends State<AmImportScreen> {
       _project = null;
       _edits = {};
       _result = null;
+      _playing = false;
+      _clipPlayer?.dispose();
+      _clipPlayer = null;
     });
     try {
       final project = await _api.detect(raw);
@@ -97,6 +106,8 @@ class _AmImportScreenState extends State<AmImportScreen> {
       final job = await _api.render(
         project.id,
         width: _quality,
+        height: _backend == 'engine' ? _quality : 0,
+        backend: _backend,
         fps: _fps,
         durationMs: _durationSec * 1000,
         edits: _edits,
@@ -211,6 +222,94 @@ class _AmImportScreenState extends State<AmImportScreen> {
     final dir = Directory('${docs.path}/ZaveDown');
     if (!await dir.exists()) await dir.create(recursive: true);
     return File('${dir.path}/${DateTime.now().millisecondsSinceEpoch}-$name');
+  }
+
+  Future<void> _selectProject(String name) async {
+    final project = _project;
+    if (project == null) return;
+    setState(() => _stage = _Stage.detecting);
+    try {
+      final updated = await _api.select(project.id, name);
+      if (!mounted) return;
+      setState(() {
+        _project = updated;
+        _stage = _Stage.ready;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _stage = _Stage.ready;
+        _error = e.toString();
+      });
+    }
+  }
+
+  Future<void> _replaceSlot(AmMediaSlot slot) async {
+    final project = _project;
+    if (project == null) return;
+    try {
+      final picked = slot.isVideo
+          ? await const VideoPicker().pick()
+          : await const VideoPicker().pickImage();
+      if (picked == null) return;
+      final file = File(picked.path);
+      final bytes = await file.readAsBytes();
+      if (bytes.length > 90 * 1024 * 1024) {
+        setState(() => _error = 'File terlalu besar (maks 90 MB)');
+        return;
+      }
+      setState(() => _error = null);
+      await _api.replaceMedia(project.id, slot.index, bytes, picked.name);
+      if (!mounted) return;
+      zavToast(context, 'Media slot diganti');
+      // pratinjau baru butuh frame ulang
+      setState(() => _previewMs = _previewMs + 1);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _error = e.toString());
+    }
+  }
+
+  Future<void> _playClip() async {
+    final project = _project;
+    if (project == null || _busyClip) return;
+    setState(() {
+      _busyClip = true;
+      _error = null;
+    });
+    try {
+      final res = await httpClient
+          .send(http.Request('POST', Uri.parse('${_api.clipUrl(project.id)}'))
+            ..headers['Content-Type'] = 'application/json'
+            ..body = '{"id":"${project.id}","startMs":${_previewMs},"durationMs":3000,"height":360,"fps":15}')
+          .timeout(const Duration(minutes: 5));
+      if (res.statusCode != 200) {
+        final txt = await res.stream.bytesToString();
+        throw HttpError('Klip gagal (${res.statusCode}) $txt');
+      }
+      final dir = await getTemporaryDirectory();
+      final file = File('${dir.path}/am-clip-${project.id}.mp4');
+      final sink = file.openWrite();
+      await res.stream.pipe(sink);
+      await sink.close();
+      if (!mounted) return;
+      await _clipPlayer?.dispose();
+      _clipPlayer = VideoPlayerController.file(file);
+      await _clipPlayer!.initialize();
+      await _clipPlayer!.setLooping(true);
+      await _clipPlayer!.play();
+      if (!mounted) return;
+      setState(() {
+        _playing = true;
+        _busyClip = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _busyClip = false;
+        _error = e.toString();
+      });
+    }
   }
 
   void _toggle(AmLayer layer, bool visible) {
@@ -395,8 +494,16 @@ class _AmImportScreenState extends State<AmImportScreen> {
                     ),
                     if (project != null) ...[
                       const SizedBox(height: 12),
+                      if (project.hasChoices) ...[
+                        _projectsCard(project, line: line, sub: sub),
+                        const SizedBox(height: 12),
+                      ],
                       _previewCard(project, dark: dark, line: line, sub: sub),
                       const SizedBox(height: 12),
+                      if (project.slots.isNotEmpty) ...[
+                        _slotsCard(project, line: line, sub: sub),
+                        const SizedBox(height: 12),
+                      ],
                       _layersCard(project, dark: dark, line: line, sub: sub),
                       const SizedBox(height: 12),
                       _renderCard(project, dark: dark, line: line, sub: sub),
@@ -473,6 +580,44 @@ class _AmImportScreenState extends State<AmImportScreen> {
               ),
             ),
           ),
+          const SizedBox(height: 6),
+          if (_playing && _clipPlayer != null && _clipPlayer!.value.isInitialized)
+            ClipRRect(
+              borderRadius: BorderRadius.circular(10),
+              child: AspectRatio(
+                aspectRatio: _clipPlayer!.value.aspectRatio == 0
+                    ? 1
+                    : _clipPlayer!.value.aspectRatio,
+                child: VideoPlayer(_clipPlayer!),
+              ),
+            ),
+          const SizedBox(height: 6),
+          Row(
+            children: [
+              Expanded(
+                child: NeoButton(
+                  label: _busyClip
+                      ? 'Menyiapkan klip…'
+                      : (_playing ? 'Putar ulang' : 'Putar pratinjau'),
+                  icon: Icons.play_circle_outline,
+                  small: true,
+                  expand: true,
+                  busy: _busyClip,
+                  onTap: _busyClip ? null : _playClip,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: NeoButton(
+                  label: 'Frame akurat',
+                  icon: Icons.image_outlined,
+                  small: true,
+                  expand: true,
+                  onTap: () => setState(() => _previewMs = _previewMs + 1),
+                ),
+              ),
+            ],
+          ),
           Slider(
             value: _previewMs.toDouble().clamp(0, maxMs.toDouble()),
             min: 0,
@@ -482,6 +627,85 @@ class _AmImportScreenState extends State<AmImportScreen> {
           ),
           Text('Pratinjau ${(_previewMs / 1000).toStringAsFixed(1)}s / ${project.durationSec}s',
               style: TextStyle(fontFamily: 'DMMono', fontSize: 9, color: sub)),
+        ],
+      ),
+    );
+  }
+
+  Widget _projectsCard(AmProject project, {required Color line, required Color sub}) {
+    return NeoCard(
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('PILIH PROJECT',
+              style: TextStyle(
+                  fontFamily: 'Anton', fontSize: 15, letterSpacing: 0.4, color: line)),
+          const SizedBox(height: 4),
+          Text('Paket share ini berisi ${project.projects.length} project — pilih satu.',
+              style: TextStyle(fontFamily: 'DMMono', fontSize: 9.5, height: 1.5, color: sub)),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: project.projects.map((choice) {
+              final active = choice.name == project.selectedProject;
+              return NeoButton(
+                label: choice.title.isEmpty ? choice.name : choice.title,
+                small: true,
+                filled: active,
+                onTap: _stage == _Stage.detecting || active
+                    ? null
+                    : () => _selectProject(choice.name),
+              );
+            }).toList(),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _slotsCard(AmProject project, {required Color line, required Color sub}) {
+    return NeoCard(
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('FOTO / VIDEO',
+              style: TextStyle(
+                  fontFamily: 'Anton', fontSize: 15, letterSpacing: 0.4, color: line)),
+          const SizedBox(height: 4),
+          Text('Ketuk Ganti untuk memasukkan gambar/video milikmu ke slot itu.',
+              style: TextStyle(fontFamily: 'DMMono', fontSize: 9.5, height: 1.5, color: sub)),
+          const SizedBox(height: 8),
+          ...project.slots.where((s) => s.replaceable).map((slot) => Padding(
+                padding: const EdgeInsets.symmetric(vertical: 3),
+                child: Row(
+                  children: [
+                    Icon(
+                      slot.isVideo ? Icons.videocam_outlined : Icons.image_outlined,
+                      size: 16,
+                      color: sub,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        slot.isVideo ? 'Video ${slot.index}' : 'Foto ${slot.index}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontFamily: 'DMMono', fontSize: 10.5, color: line),
+                      ),
+                    ),
+                    NeoButton(
+                      label: 'Ganti',
+                      small: true,
+                      onTap: _busyClip || _stage == _Stage.rendering
+                          ? null
+                          : () => _replaceSlot(slot),
+                    ),
+                  ],
+                ),
+              )),
         ],
       ),
     );
@@ -578,6 +802,26 @@ class _AmImportScreenState extends State<AmImportScreen> {
               style: TextStyle(
                   fontFamily: 'Anton', fontSize: 15, letterSpacing: 0.4, color: line)),
           const SizedBox(height: 8),
+          Row(
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(right: 6),
+                child: NeoButton(
+                  label: 'Cepat',
+                  small: true,
+                  filled: _backend == 'fast',
+                  onTap: running ? null : () => setState(() => _backend = 'fast'),
+                ),
+              ),
+              NeoButton(
+                label: 'Akurat (engine AM)',
+                small: true,
+                filled: _backend == 'engine',
+                onTap: running ? null : () => setState(() => _backend = 'engine'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
           _chips('Kualitas', [360, 720, 1080], _quality, (v) => setState(() => _quality = v),
               running: running, sub: sub, line: line),
           _chips('FPS', [30, 60], _fps, (v) => setState(() => _fps = v),
