@@ -4,7 +4,6 @@ import 'dart:io';
 import 'package:archive/archive.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
-import 'package:path_provider/path_provider.dart';
 
 import '../models/media.dart';
 import 'http_client.dart';
@@ -53,7 +52,7 @@ class SlideBundle {
   /// Bundles the slides plus a caption.txt into one ZIP in the download folder.
   Future<File> zip(MediaResult result, List<File> slides) async {
     final bytes = await buildZip(result, slides);
-    final dir = await _outputDir();
+    final dir = await _outputDir(SaveKind.files);
     final file = File('${dir.path}/${_slug(result.title)}-slides.zip');
     await file.writeAsBytes(bytes, flush: true);
     return file;
@@ -81,7 +80,7 @@ class SlideBundle {
     List<File> slides, {
     int secondsPerSlide = 2,
   }) async {
-    final dir = await _outputDir();
+    final dir = await _outputDir(SaveKind.video);
     final out = File('${dir.path}/${_slug(result.title)}-slides.mp4');
     if (await out.exists()) await out.delete();
 
@@ -96,20 +95,7 @@ class SlideBundle {
     return out;
   }
 
-  Future<Directory> _outputDir() async {
-    final public = await PublicStorage.downloadsDir();
-    if (public != null) return public;
-    Directory? dir;
-    try {
-      dir = await getExternalStorageDirectory();
-    } catch (_) {
-      dir = null;
-    }
-    dir ??= await getApplicationDocumentsDirectory();
-    final target = Directory('${dir.path}/ZaveDown');
-    if (!await target.exists()) await target.create(recursive: true);
-    return target;
-  }
+  Future<Directory> _outputDir(SaveKind kind) => PublicStorage.saveDir(kind);
 
   static String _caption(MediaResult r) {
     final b = StringBuffer()

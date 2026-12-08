@@ -222,7 +222,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         children: [
                           Text(
                             'Hasil unduhan disimpan di folder publik '
-                            'Download/ZaveDown (bukan Android/data), jadi '
+                            'Download/ZaveDown (bukan Android/data), dipisah '
+                            'per jenis: image, video, audio, files. Jadi '
                             'kelihatan di pengelola file dan tetap ada walau '
                             'app di-uninstall.',
                             style: TextStyle(

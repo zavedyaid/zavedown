@@ -46,9 +46,11 @@ Digenerate oleh `tool/gen_icon.py`.
   link-nya tetap didukung.
 - **Simpan ke folder publik** — hasil unduhan masuk
   `/storage/emulated/0/Download/ZaveDown`, bukan `Android/data/...`, jadi
-  kelihatan di pengelola file dan tidak hilang walau app di-uninstall. Izin
-  "akses semua file" diminta sekali (tombolnya juga ada di Pengaturan), dan
-  kalau ditolak app tetap menyimpan di folder privat.
+  kelihatan di pengelola file dan tidak hilang walau app di-uninstall. Isinya
+  dipisah otomatis per jenis: `image/` (JPG/PNG/WEBP), `video/` (MP4/MKV),
+  `audio/` (MP3/M4A), dan `files/` (ZIP dan sisanya). Izin "akses semua file"
+  diminta sekali (tombolnya juga ada di Pengaturan), dan kalau ditolak app
+  tetap menyimpan di folder privat dengan struktur yang sama.
 - **Video player lengkap** — kotak preview otomatis mengikuti rasio videonya
   (9:16 portrait, 16:9 landscape, 1:1), play/pause (tap video atau tombol),
   geser timeline, maju/mundur 10 detik, slider volume + mute, dan mode isi

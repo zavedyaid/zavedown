@@ -1,6 +1,48 @@
 import 'dart:io';
 
 import 'package:flutter/services.dart';
+import 'package:path_provider/path_provider.dart';
+
+/// Subfolder pemisah di dalam folder unduhan, supaya `Download/ZaveDown`
+/// tidak menumpuk video, foto, dan audio dalam satu tempat.
+///
+/// `image` PNG/JPG/WEBP, `video` MP4/MKV/WEBM, `audio` MP3/M4A/OPUS, dan
+/// `files` untuk sisanya (ZIP, APK, dokumen).
+enum SaveKind {
+  image('image'),
+  video('video'),
+  audio('audio'),
+  files('files');
+
+  const SaveKind(this.folder);
+
+  /// Nama folder yang dipakai di disk.
+  final String folder;
+
+  static const _images = {
+    'jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'heic', 'heif', 'avif',
+  };
+  static const _audio = {'mp3', 'm4a', 'aac', 'opus', 'ogg', 'oga', 'wav', 'flac'};
+  static const _video = {'mp4', 'mkv', 'webm', 'mov', 'avi', 'm4v', '3gp'};
+
+  /// Tebak folder dari ekstensi (boleh pakai titik di depan).
+  static SaveKind ofExt(String ext) {
+    final e = ext.toLowerCase().replaceAll('.', '');
+    if (_images.contains(e)) return SaveKind.image;
+    if (_audio.contains(e)) return SaveKind.audio;
+    if (_video.contains(e)) return SaveKind.video;
+    return SaveKind.files;
+  }
+
+  /// Tebak folder dari nama/path file.
+  static SaveKind ofPath(String path) {
+    final name = path.split('/').last;
+    final dot = name.lastIndexOf('.');
+    if (dot <= 0 || dot == name.length - 1) return SaveKind.files;
+    return ofExt(name.substring(dot + 1));
+  }
+}
+
 
 /// Status izin simpan menurut Android.
 class StoragePermission {
@@ -91,6 +133,35 @@ class PublicStorage {
     } on MissingPluginException {
       return null;
     }
+  }
+
+  /// Folder akar simpan: `Download/ZaveDown` (publik) atau
+  /// `.../ZaveDown` di folder privat app kalau izin belum aktif.
+  static Future<Directory> saveRoot({bool prompt = false}) async {
+    final public = await downloadsDir(prompt: prompt);
+    if (public != null) return public;
+    return _privateRoot();
+  }
+
+  /// Folder akhir untuk satu jenis file: `Download/ZaveDown/image`,
+  /// `.../video`, `.../audio`, atau `.../files`. Folder dibuat kalau belum ada.
+  static Future<Directory> saveDir(SaveKind kind, {bool prompt = false}) async {
+    final root = await saveRoot(prompt: prompt);
+    final dir = Directory('${root.path}/${kind.folder}');
+    if (!await dir.exists()) await dir.create(recursive: true);
+    return dir;
+  }
+
+  /// Cadangan folder privat app (`Android/data/.../files/ZaveDown`).
+  static Future<Directory> _privateRoot() async {
+    Directory? dir;
+    try {
+      dir = await getExternalStorageDirectory();
+    } catch (_) {
+      dir = null;
+    }
+    dir ??= await getApplicationDocumentsDirectory();
+    return Directory('${dir.path}/ZaveDown');
   }
 
   static Future<void> openSettings() async {

@@ -4,7 +4,6 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:share_plus/share_plus.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:http/http.dart' as http;
 import 'package:video_player/video_player.dart';
 
@@ -255,15 +254,10 @@ class _AmPresetScreenState extends State<AmPresetScreen> {
 
   Future<File> _target(String name) async {
     final base = name.endsWith('.mp4') ? name.substring(0, name.length - 4) : name;
-    final public = await PublicStorage.downloadsDir();
-    if (public != null) {
-      final direct = File('${public.path}/$name');
-      if (!await direct.exists()) return direct;
-      return File('${public.path}/$base ${DateTime.now().millisecondsSinceEpoch}.mp4');
-    }
-    final docs = await getApplicationDocumentsDirectory();
-    final dir = Directory('${docs.path}/ZaveDown');
-    if (!await dir.exists()) await dir.create(recursive: true);
+    // Video hasil preset -> Download/ZaveDown/video.
+    final dir = await PublicStorage.saveDir(SaveKind.video);
+    final direct = File('${dir.path}/$name');
+    if (!await direct.exists()) return direct;
     return File('${dir.path}/$base ${DateTime.now().millisecondsSinceEpoch}.mp4');
   }
 

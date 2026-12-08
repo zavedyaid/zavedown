@@ -213,14 +213,10 @@ class _AmImportScreenState extends State<AmImportScreen> {
   }
 
   Future<File> _target(String name) async {
-    final public = await PublicStorage.downloadsDir();
-    if (public != null) {
-      final direct = File('${public.path}/$name');
-      if (!await direct.exists()) return direct;
-    }
-    final docs = await getApplicationDocumentsDirectory();
-    final dir = Directory('${docs.path}/ZaveDown');
-    if (!await dir.exists()) await dir.create(recursive: true);
+    // Hasil render preset AM (MP4) -> Download/ZaveDown/video.
+    final dir = await PublicStorage.saveDir(SaveKind.ofPath(name));
+    final direct = File('${dir.path}/$name');
+    if (!await direct.exists()) return direct;
     return File('${dir.path}/${DateTime.now().millisecondsSinceEpoch}-$name');
   }
 

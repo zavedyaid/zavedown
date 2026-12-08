@@ -173,11 +173,8 @@ class _PosterScreenState extends State<PosterScreen> {
   }
 
   Future<File> _target(String name) async {
-    final public = await PublicStorage.downloadsDir();
-    if (public != null) return File('${public.path}/$name');
-    final docs = await getApplicationDocumentsDirectory();
-    final dir = Directory('${docs.path}/ZaveDown');
-    if (!await dir.exists()) await dir.create(recursive: true);
+    // Video -> Download/ZaveDown/video, gambar -> .../image.
+    final dir = await PublicStorage.saveDir(SaveKind.ofPath(name));
     return File('${dir.path}/$name');
   }
 

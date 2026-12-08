@@ -3,7 +3,6 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
-import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:video_player/video_player.dart';
@@ -758,11 +757,8 @@ class _LyricStudioScreenState extends State<LyricStudioScreen> {
   }
 
   Future<File> _target(String name) async {
-    final public = await PublicStorage.downloadsDir();
-    if (public != null) return File('${public.path}/$name');
-    final docs = await getApplicationDocumentsDirectory();
-    final dir = Directory('${docs.path}/ZaveDown');
-    if (!await dir.exists()) await dir.create(recursive: true);
+    // Video -> Download/ZaveDown/video, gambar -> .../image.
+    final dir = await PublicStorage.saveDir(SaveKind.ofPath(name));
     return File('${dir.path}/$name');
   }
 

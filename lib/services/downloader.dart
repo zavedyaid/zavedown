@@ -3,7 +3,6 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
-import 'package:path_provider/path_provider.dart';
 
 import '../models/media.dart';
 import 'http_client.dart';
@@ -64,7 +63,8 @@ class DownloadProgress {
 }
 
 /// Saves a resolved stream to disk. Files land in the public Downloads folder
-/// (`/storage/emulated/0/Download/ZaveDown`) so they show up in the phone's
+/// (`/storage/emulated/0/Download/ZaveDown`), dipisah per jenis ke subfolder
+/// `image`, `video`, `audio`, atau `files`, so they show up in the phone's
 /// file manager and survive an uninstall. When the storage permission has not
 /// been granted yet the app falls back to its private folder, so a download
 /// never fails just because of the permission prompt.
@@ -78,26 +78,15 @@ class FileDownloader {
   /// True when the last file landed in the public Downloads folder.
   static bool lastWasPublic = false;
 
-  Future<Directory> _targetDir() async {
+  Future<Directory> _targetDir(DownloadOption option) async {
     // Prompt izin sekali; kalau ditolak, file tetap tersimpan di folder app.
-    final public = await PublicStorage.downloadsDir(
+    // Tiap jenis punya subfolder sendiri: image / video / audio / files.
+    final dir = await PublicStorage.saveDir(
+      SaveKind.ofExt(option.ext),
       prompt: !PublicStorage.permissionAsked,
     );
-    if (public != null) {
-      lastWasPublic = true;
-      return public;
-    }
-    lastWasPublic = false;
-    Directory? dir;
-    try {
-      dir = await getExternalStorageDirectory();
-    } catch (_) {
-      dir = null;
-    }
-    dir ??= await getApplicationDocumentsDirectory();
-    final target = Directory('${dir.path}/ZaveDown');
-    if (!await target.exists()) await target.create(recursive: true);
-    return target;
+    lastWasPublic = PublicStorage.granted;
+    return dir;
   }
 
   /// Streams [option] to disk. When [shouldCancel] returns true mid-stream the
@@ -110,7 +99,7 @@ class FileDownloader {
     void Function(String)? onStage,
     bool Function()? shouldCancel,
   }) async {
-    final dir = await _targetDir();
+    final dir = await _targetDir(option);
     final file = FileDownloader.uniqueFile(dir, _fileName(result, option));
     if (option.needsMux) {
       return _downloadAndMux(

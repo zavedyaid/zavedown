@@ -315,11 +315,8 @@ class _HdScreenState extends State<HdScreen> {
 
   // ── util ────────────────────────────────────────────────────────────────
   Future<File> _target(String name) async {
-    final public = await PublicStorage.downloadsDir();
-    if (public != null) return File('${public.path}/$name');
-    final docs = await getApplicationDocumentsDirectory();
-    final dir = Directory('${docs.path}/ZaveDown');
-    if (!await dir.exists()) await dir.create(recursive: true);
+    // Foto -> Download/ZaveDown/image, video -> .../video.
+    final dir = await PublicStorage.saveDir(SaveKind.ofPath(name));
     return File('${dir.path}/$name');
   }
 

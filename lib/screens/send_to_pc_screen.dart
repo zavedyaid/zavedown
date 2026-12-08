@@ -1,7 +1,6 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
-import 'package:path_provider/path_provider.dart';
 
 import '../core/theme.dart';
 import '../core/ui.dart';
@@ -33,14 +32,19 @@ class _SendToPcScreenState extends State<SendToPcScreen> {
   }
 
   Future<Directory?> _targetDir() async {
-    final public = await PublicStorage.downloadsDir(prompt: false);
-    if (public != null) return public;
-    // Izin publik belum aktif: pakai folder privat app yang sama dengan hasil
-    // unduhan (bukan Downloads publik).
-    final docs = await getApplicationDocumentsDirectory();
-    final dir = Directory('${docs.path}/ZaveDown');
+    // Akar Download/ZaveDown; isinya dipisah per jenis (image/video/audio/
+    // files), jadi daftar file dibaca rekursif di [_files].
+    final dir = await PublicStorage.saveRoot(prompt: false);
     if (!await dir.exists()) return null;
     return dir;
+  }
+
+  /// Path relatif terhadap folder akar, mis. `image/foto.jpg`.
+  String _rel(File f) {
+    final root = _dir?.path ?? '';
+    if (root.isEmpty) return f.uri.pathSegments.last;
+    final path = f.path;
+    return path.startsWith('$root/') ? path.substring(root.length + 1) : f.uri.pathSegments.last;
   }
 
   Future<void> _start() async {
@@ -105,7 +109,7 @@ class _SendToPcScreenState extends State<SendToPcScreen> {
     if (dir == null) return const [];
     try {
       final list = dir
-          .listSync()
+          .listSync(recursive: true)
           .whereType<File>()
           .where((f) => !f.path.endsWith('.part'))
           .toList();
@@ -123,10 +127,10 @@ class _SendToPcScreenState extends State<SendToPcScreen> {
         final files = _files();
         final rows = StringBuffer();
         for (final f in files) {
-          final name = Uri.encodeComponent(f.uri.pathSegments.last);
+          final rel = _rel(f);
           final size = _sizeOf(f);
           rows.writeln(
-              '<li><a href="/f/$name">${_esc(f.uri.pathSegments.last)}</a>'
+              '<li><a href="/f/${Uri.encodeComponent(rel)}">${_esc(rel)}</a>'
               '<span>${_size(size)}</span></li>');
         }
         final html = '''<!doctype html><html lang="id"><head>
@@ -158,24 +162,23 @@ font-size:10px;letter-spacing:1px}
         return;
       }
       if (path.startsWith('/f/')) {
-        final name = Uri.decodeComponent(path.substring(3));
-        final dir = _dir;
-        if (dir == null) {
+        final rel = Uri.decodeComponent(path.substring(3));
+        if (_dir == null) {
           req.response.statusCode = 404;
           await req.response.close();
           return;
         }
-        // Hanya file yang benar-benar ada di folder ini yang boleh diunduh.
-        // Tanpa cek ini `/f/..%2F..%2Fdata%2F...` bisa keluar dari folder.
-        final ok = name.isNotEmpty &&
-            !name.contains('/') &&
-            !name.contains('\\') &&
-            !name.startsWith('.') &&
-            name != '..';
+        // Nama boleh berisi satu subfolder (`image/foto.jpg`), tapi tidak boleh
+        // keluar dari folder akar: tanpa cek ini `/f/..%2F..%2Fdata%2F...`
+        // bisa membaca file di luar Download/ZaveDown.
+        final parts = rel.split('/');
+        final ok = parts.isNotEmpty &&
+            parts.every((p) =>
+                p.isNotEmpty && p != '.' && p != '..' && !p.startsWith('.') && !p.contains('\\'));
         File? file;
         if (ok) {
           for (final f in _files()) {
-            if (f.uri.pathSegments.last == name) {
+            if (_rel(f) == rel) {
               file = f;
               break;
             }
@@ -187,7 +190,8 @@ font-size:10px;letter-spacing:1px}
           return;
         }
         final stat = await file.stat();
-        final safeName = name.replaceAll(RegExp(r'["\\\r\n]'), '_');
+        final safeName =
+            parts.last.replaceAll(RegExp(r'["\\\r\n]'), '_');
         req.response.headers
           ..contentType = ContentType.binary
           ..contentLength = stat.size
