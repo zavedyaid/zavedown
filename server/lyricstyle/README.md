@@ -10,10 +10,18 @@ Mesin video lirik ZaveDown dengan **dua engine**:
 Engine `kode`/`lytune` (90 varian tulis-kode) sudah **dihapus**; id-nya masih
 diterima sebagai alias dan diarahkan ke `sinema` supaya APK lama tidak patah.
 
-Gaya sinema ada di `cinematic-presets.json` (30 entri). Tiap entri mengatur
-aksen, grade gelap, kekuatan kamera, blur, tekstur monitor, dan warna chrome
-(bingkai, layar, titlebar, sidebar). Menambah atau mengubah gaya cukup mengedit
-JSON itu — `test/lyric_catalog_test.dart` dan smoke test memastikan jumlahnya 30.
+Gaya sinema ada di `cinematic-presets.json` (30 entri). Yang membedakan tiap
+gaya: **framing kamera** (macro / studio / angle / low / wide / top), **palet
+syntax** (one-dark, dracula, nord, solar, mono, cyber), **ambient backdrop**
+(warna + kekuatan cahaya di belakang monitor), **grade** (glow, mist, halation,
+anamorphic, grain, vignette, exposure), **warna chrome** (bingkai, layar,
+titlebar, sidebar) dan aksen. Semua dibaca engine lewat `META.*`, jadi menambah
+atau mengubah gaya cukup mengedit JSON — bukan kode shader. Jumlahnya divalidasi
+30 di `studio.mjs`, smoke test, dan katalog.
+
+Catatan tuning: jarak kamera `dist` 380 (macro, teks besar) sampai 1080 (wide,
+seluruh monitor terlihat). Nilai <400 memotong teks di tepi, >1200 membuat layar
+kecil dan banyak ruang hitam.
 
 ## Kenapa cepat
 

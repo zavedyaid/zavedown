@@ -37,6 +37,16 @@ const BLUR = META.blurAmount ?? 1.0;
 const MON = META.monitorFx ?? 0.0;
 const DARK = META.darkFx ?? 0.0;   // dark-aesthetic grade (0..1)
 const CAMB = META.camBold ?? 1.0;  // camera boldness multiplier
+// Knob tampilan per gaya (cinematic-presets.json). Default = look lama.
+const GLOW = META.glowAmt ?? 1.0;        // bloom / glow di sekitar teks
+const MIST = META.mistAmt ?? 1.0;        // difusi Tiffen Pro-Mist
+const HAL = META.halationAmt ?? 1.0;     // halation film (merah/amber)
+const ANA = META.anamorphicAmt ?? 1.0;   // streak anamorphic horizontal
+const GRAIN = META.grainAmt ?? 1.0;      // grain 35mm
+const VIG = META.vignetteAmt ?? 1.0;     // vignette
+const EXP = META.exposure ?? 1.0;        // exposure keseluruhan
+const BG_RGB = hexToRgb01(META.backdropColor || '#000000');
+const BG_AMT = META.backdropAmt ?? 0.0;  // cahaya ambient di belakang monitor
 
 const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -609,37 +619,43 @@ void main() {
   vec3 mist = texture(uMist, uv).rgb;
   float dropT = smoothstep(${glf(MOOD[0])}, ${glf(MOOD[1])}, uTime);
   float ilawFlare = smoothstep(${glf(FLARE[0])}, ${glf(FLARE[1])}, uTime) * (1.0 - smoothstep(${glf(FLARE[2])}, ${glf(FLARE[3])}, uTime));
-  hdr = mix(hdr, mist, mix(${glf(0.045 * BLUR)}, ${glf(0.085 * BLUR)}, dropT)) + mist * (${glf(0.055 * BLUR)} + ilawFlare * 0.07);
+  hdr = mix(hdr, mist, mix(${glf(0.045 * BLUR * MIST)}, ${glf(0.085 * BLUR * MIST)}, dropT)) + mist * (${glf(0.055 * BLUR * MIST)} + ilawFlare * ${glf(0.07 * MIST)});
 
   // Crisp 3-Octave Jewel-Tone Optical Bloom strictly around glowing syntax & caret (leaves dark void #000000!)
   vec3 gTight = texture(uGlowTight, uv).rgb;
   vec3 gMid   = texture(uGlowMid, uv).rgb;
   vec3 gWide  = texture(uGlowWide, uv).rgb;
-  vec3 deepGlow = gTight * (0.24 + ilawFlare * 0.12) + gMid * 0.20 + gWide * 0.16;
+  vec3 deepGlow = (gTight * (0.24 + ilawFlare * 0.12) + gMid * 0.20 + gWide * 0.16) * ${glf(GLOW)};
 
   // Rich Mood-Shifted Cinema Film Halation:
   // Deep Kodak Vision3 Crimson-Amber during belting climax -> Cold Midnight-Sapphire Moonlight at 29.40s piano drop!
   vec3 warmHal = vec3(1.0, 0.20, 0.08) * (gTight.r * 0.20 + gMid.r * 0.16) * (0.78 + ilawFlare * 0.40);
   vec3 moonHal = vec3(0.30, 0.58, 1.0) * (gTight.b * 0.20 + gMid.b * 0.16 + gTight.g * 0.08) * 0.72;
-  vec3 halation = mix(warmHal, moonHal, dropT);
+  vec3 halation = mix(warmHal, moonHal, dropT) * ${glf(HAL)};
 
   // Sleek Cinema Anamorphic Horizontal Lens Streak (signature dark-aesthetic highlight flare!)
   vec3 anamTint = mix(vec3(1.18, 0.78, 1.24), vec3(0.62, 0.88, 1.32), dropT);
-  vec3 anamorphic = texture(uAnamorphic, uv).rgb * anamTint * (0.30 + uImpactPulse * 0.22 + ilawFlare * 0.18);
+  vec3 anamorphic = texture(uAnamorphic, uv).rgb * anamTint * (0.30 + uImpactPulse * 0.22 + ilawFlare * 0.18) * ${glf(ANA)};
 
   // Whisper-Subtle Inverted Cinema-Lens Optical Coating Ghost (deep violet -> icy sapphire)
   vec2 ghostUV = 1.0 - uv;
-  vec3 lensGhost = texture(uGlowWide, clamp(ghostUV, 0.01, 0.99)).rgb * mix(vec3(0.66, 0.36, 1.0), vec3(0.32, 0.76, 1.0), dropT) * 0.048;
+  vec3 lensGhost = texture(uGlowWide, clamp(ghostUV, 0.01, 0.99)).rgb * mix(vec3(0.66, 0.36, 1.0), vec3(0.32, 0.76, 1.0), dropT) * ${glf(0.048 * GLOW)};
 
   hdr += deepGlow + halation + anamorphic + lensGhost;
 
   // Emotional Chiaroscuro Exposure Arc: intimate dark opening -> warm candle bloom at "ng ilaw" -> deep moody piano drop!
   float openDim = mix(0.82, 1.02, smoothstep(0.0, 2.35, uTime));
   float dropDim = mix(1.0, 0.88, dropT);
-  hdr *= openDim * dropDim * (1.0 + ilawFlare * 0.14);
+  hdr *= openDim * dropDim * (1.0 + ilawFlare * 0.14) * ${glf(EXP)};
+
+  // Ambient backdrop: cahaya warna lembut di belakang monitor (beda per gaya).
+  // Ditambahkan sebelum grade supaya ikut kena split-tone + vignette.
+  vec2 bgV = centered * vec2(1.0, 0.62);
+  float bgMask = exp(-dot(bgV, bgV) * 3.2) * ${glf(BG_AMT)};
+  hdr += vec3(${glf(BG_RGB[0])}, ${glf(BG_RGB[1])}, ${glf(BG_RGB[2])}) * bgMask;
 
   // Dramatic Dark-Aesthetic Cinema Prime Vignette (sculpts velvety pitch-black edges around the glowing lyric!)
-  float lensFalloff = mix(1.0, ${glf(0.26 - 0.14 * DARK)}, smoothstep(${glf(0.12 - 0.05 * DARK)}, 0.72, r2 * 2.25));
+  float lensFalloff = mix(1.0, ${glf(0.26 - 0.14 * DARK)}, smoothstep(${glf(0.12 - 0.05 * DARK)}, 0.72, r2 * 2.25) * ${glf(VIG)});
   hdr *= lensFalloff;
 
   // DaVinci Resolve Dark-Cinema Color Grade: Deep Crushed Toe + Jewel-Tone Chroma Boost + Cool/Warm Split-Tone!
@@ -673,7 +689,7 @@ void main() {
   if (maxC > 0.006) {
     float n1 = hash12(gl_FragCoord.xy + fract(uTime * 24.0) * 173.0);
     float n2 = hash12(gl_FragCoord.yx + fract(uTime * 24.0) * 89.0 + 31.4);
-    float grainAmp = mix(1.0 / 255.0, ${glf(0.015 + 0.008 * DARK)}, smoothstep(0.02, 0.28, maxC));
+    float grainAmp = mix(1.0 / 255.0, ${glf(0.015 + 0.008 * DARK)}, smoothstep(0.02, 0.28, maxC)) * ${glf(GRAIN)};
     ldr += (n1 + n2 - 1.0) * grainAmp;
   }
 

@@ -72,6 +72,8 @@ const PALETTE_ONE_DARK = {
 
 function buildEnraiChoreography(job) {
   const preset = CINEMATIC_BY_ID.get(String(job.preset || '')) || CINEMATIC_LIST[0];
+  const num = (v, d) => (Number.isFinite(Number(v)) ? Number(v) : d);
+  const frame = preset.frame || {};
   const duration = Math.max(2, Number(job.duration) || 30);
   // fps choreography = fps render (30/60/120): dt spring kamera = 1/META.fps,
   // jadi kalau di-clamp ke 30 sementara render 60/120, gerak kamera Kedut
@@ -93,6 +95,10 @@ function buildEnraiChoreography(job) {
     fileIcon: 'TS', langLabel: 'TypeScript', tabIconCol: '#3178c6', tab2IconCol: '#9d174d',
     accentCol: preset.accent, shellColor: preset.shell, screenColor: preset.screen,
     titlebarColor: preset.titlebar, sidebarColor: preset.sidebar,
+    glowAmt: num(preset.glow, 1), mistAmt: num(preset.mist, 1), halationAmt: num(preset.hal, 1),
+    anamorphicAmt: num(preset.ana, 1), grainAmt: num(preset.grain, 1),
+    vignetteAmt: num(preset.vignette, 1), exposure: num(preset.exposure, 1),
+    backdropColor: preset.backdrop || '#000000', backdropAmt: num(preset.backdropAmt, 0),
     moodShift: [9998, 9999], flareWindow: [9996, 9997, 9998, 9999],
     highlightWord: '', highlightAt: 9999, blurAmount: Number(preset.blur) || 1.3, monitorFx: Number(preset.monitor) || 0.8,
     darkFx: Number(preset.dark) || 0, darkDesat: Number(preset.darkDesat) || 0, camBold: Number(preset.motion) || 1,
@@ -163,6 +169,11 @@ function buildEnraiChoreography(job) {
   const seed = crypto.createHash('sha1').update(`${title}|${job.preset || 'cinematic'}`).digest();
   const curvePool = ['snapOut', 'float', 'zolly', 'whip'];
   const motion = clamp01((Number(preset.motion) - 0.65) / 0.95);
+  const frameDist = num(frame.dist, 780);
+  const frameYaw = num(frame.yaw, 0.16 + motion * 0.10);
+  const framePitch = num(frame.pitch, 0.05 + motion * 0.05);
+  const frameRoll = num(frame.roll, 0.02);
+  const frameFov = num(frame.fov, 41 - motion * 4);
   // Jarak kamera: jendela editor 640 x 768 world unit, jadi d = 768 / (2*tan(fov/2))
   // ≈ 1025 untuk seluruh monitor. Dipakai 960 (sedikit lebih dekat supaya baris
   // kode masih besar di 9:16) — pada 352 (nilai lama) hanya ~1/4 atas monitor
@@ -171,16 +182,16 @@ function buildEnraiChoreography(job) {
   // 940 = seluruh monitor (IDE 640x768 + bezel) masuk frame 9:16 dengan margin;
   // nilai lama 620 memotong sisi kanan monitor dan separuh bawah kosong.
   const distEnv = Number(process.env.STUDIO_DIST);
-  const baseDist = (Number.isFinite(distEnv) && distEnv > 0 ? distEnv : 780) - motion * 30;
+  const baseDist = (Number.isFinite(distEnv) && distEnv > 0 ? distEnv : frameDist) - motion * 15;
   const distJit = 14 + motion * 14;
   // trackX = seberapa jauh kamera ikut kursor. Dulu 0.12-0.34: kamera ikut geser
   // ke ujung baris panjang sehingga awal kalimat keluar frame kiri.
   const trackEnv = Number(process.env.STUDIO_TRACK);
   const trackBase = Number.isFinite(trackEnv) && trackEnv >= 0 ? trackEnv : 0.05;
-  const yawAmp = 0.16 + motion * 0.10;
-  const pitchAmp = 0.05 + motion * 0.05;
-  const rollAmp = 0.012 + motion * 0.05;
-  const fovBase = 41 - motion * 4;
+  const yawAmp = frameYaw;
+  const pitchAmp = framePitch;
+  const rollAmp = frameRoll;
+  const fovBase = frameFov;
   const shots = [{ t: 0, dist: baseDist + 60, yaw: yawAmp * 0.8, pitch: -pitchAmp * 0.5, roll: rollAmp, fov: fovBase + 2, trackX: 0.08, panBiasX: -6, panBiasY: 6, curve: 'snapOut' }];
   const step = Math.max(3.2, duration / Math.max(3, Math.min(10, Math.round(duration / 4.5))));
   let k = 0;
@@ -211,7 +222,7 @@ function buildEnraiChoreography(job) {
 
   return `// Dibuat otomatis oleh ZaveDown Studio Lirik (engine lyricsenrai by enraidev).
 export const META = ${JSON.stringify(meta, null, 1)};
-export const PALETTE = ${JSON.stringify(PALETTE_ONE_DARK, null, 1)};
+export const PALETTE = ${JSON.stringify({ ...PALETTE_ONE_DARK, ...(preset.palette || {}) }, null, 1)};
 export const EXPLORER_FILES = ${JSON.stringify([
     { indent: 1, icon: '▾', iconCol: '#9ca3af', name: 'src', col: '#cbd5e1' },
     { indent: 2, icon: 'TS', iconCol: '#3178c6', name: meta.title, col: '#f0f6fc', active: true, git: 'M' },
