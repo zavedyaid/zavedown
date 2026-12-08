@@ -34,6 +34,21 @@ const AM_ROOT = path.join(ROOT, 'am');
 const DRIVER = path.join(__dirname, 'amrender.mjs');
 const ENGINE_URL = (process.env.AM_ENGINE_URL || 'http://127.0.0.1:3560').replace(/\/+$/, '');
 const MAX_MEDIA = 120 * 1024 * 1024;
+// Render akurat dipecah paralel; satu instance engine ≈ 1 core.
+const ENGINE_PARALLEL = Math.max(1, Math.min(4, Number(process.env.AM_ENGINE_PARALLEL || 3)));
+const ENGINE_MAX_MS = Number(process.env.AMPRESET_ENGINE_MAX_MS || 20000);
+const FRAME_360P_MS = Number(process.env.AM_ENGINE_FRAME_MS || 4500);
+const ENGINE_MAX_WAIT_MS = Number(process.env.AM_ENGINE_MAX_WAIT_MS || 20 * 60 * 1000);
+
+/**
+ * Berapa klon engine yang muat di RAM sekarang. Satu instance ±1 GB.
+ */
+function memSlots() {
+  try {
+    const mb = Number(/MemAvailable:\s+(\d+)/.exec(fs.readFileSync('/proc/meminfo', 'utf8'))[1]) / 1024;
+    return Math.max(1, Math.min(ENGINE_PARALLEL, Math.floor(mb / 900)));
+  } catch { return ENGINE_PARALLEL; }
+}
 const CHROME = process.env.CHROME_BIN || '/root/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome';
 
 fs.mkdirSync(AM_ROOT, { recursive: true });
@@ -77,6 +92,24 @@ async function engineCall(p, body) {
   try { json = JSON.parse(text); } catch { /* bukan JSON */ }
   if (!res.ok) throw new Error(json.error || `engine ${res.status}`);
   return json;
+}
+
+/**
+ * Pastikan instance preset masih hidup di engine. Engine bisa restart (systemd)
+ * atau membuang instance idle, jadi setiap panggilan frame/render/edit harus
+ * siap memuat ulang dari `source.txt` yang tersimpan waktu deteksi.
+ */
+async function engineReady(id) {
+  try {
+    await engineCall(`/state?id=${encodeURIComponent(id)}`);
+    return;
+  } catch (error) {
+    if (!/belum dimuat/.test(error.message)) throw error;
+  }
+  const file = path.join(dirOf(id), 'source.txt');
+  const source = fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim() : '';
+  if (!source) throw new Error('preset belum dimuat — deteksi ulang dulu');
+  await engineCall('/load', { id, source });
 }
 
 const mediaUrlFor = (pid, name) =>
@@ -194,6 +227,7 @@ async function detect(source) {
 
 async function selectProject(id, project) {
   const dir = dirOf(id);
+  await engineReady(id);
   const snap = await engineCall('/select', { id, project });
   const prev = readJson(path.join(dir, 'summary.json')) || {};
   const state = snap.state || {};
@@ -219,7 +253,9 @@ const summaryOf = (id) => readJson(path.join(dirOf(id), 'summary.json'));
 async function replaceMedia(id, { slot, uploadPath, url }) {
   const source = uploadPath || url;
   if (!source) throw new Error('file media kosong');
+  await engineReady(id);
   await engineCall('/media', { id, slot, url: source });
+  saveEdits(id, (e) => { e.media[String(slot)] = source; });
   const mapFile = path.join(dirOf(id), 'media-map.json');
   const map = readJson(mapFile) || {};
   map[String(slot)] = source;
@@ -250,12 +286,16 @@ async function replaceMedia(id, { slot, uploadPath, url }) {
 }
 
 const setText = async (id, layer, text) => {
+  await engineReady(id);
   await engineCall('/text', { id, layer, text });
+  saveEdits(id, (e) => { e.texts[String(layer)] = String(text); });
   return true;
 };
 
 const setLayer = async (id, body) => {
+  await engineReady(id);
   await engineCall('/layer', { id, ...body });
+  saveEdits(id, (e) => { e.layers.push({ layer: body.layer, kind: body.kind, values: body.values }); });
   return true;
 };
 
@@ -267,6 +307,7 @@ async function engineFrame(id, atMs, height) {
   const h = Math.max(240, Math.min(1080, Math.round(height || 720)));
   const out = path.join(dir, `frame-${h}-${Math.round(atMs / 100) * 100}.png`);
   if (fs.existsSync(out) && fs.statSync(out).size > 2000) return out;
+  await engineReady(id);
   await engineCall('/frame', { id, timeMs: Math.max(0, atMs), height: h, out });
   if (!fs.existsSync(out)) throw new Error('frame gagal dibuat');
   return out;
@@ -432,38 +473,146 @@ function render(id, opts) {
   return Promise.resolve(state);
 }
 
-/** Ekspor akurat (engine AM): 240-1080p, lambat (±3,5 detik/frame di 360p). */
+/* ------------------------------------------------- suntingan yang awet */
+
+function editsOf(id) {
+  const e = readJson(path.join(dirOf(id), 'edits.json')) || {};
+  return { media: e.media || {}, texts: e.texts || {}, layers: e.layers || [] };
+}
+
+function saveEdits(id, mutate) {
+  const e = editsOf(id);
+  mutate(e);
+  writeJson(path.join(dirOf(id), 'edits.json'), e);
+  return e;
+}
+
+/**
+ * Terapkan semua suntingan user (media/teks/layer) ke instance engine mana pun.
+ * Dipakai saat instance dimuat ulang dan pada klon paralel waktu render.
+ */
+async function applyEdits(instId, id) {
+  const e = editsOf(id);
+  const media = { ...(readJson(path.join(dirOf(id), 'media-map.json')) || {}), ...e.media };
+  for (const [slot, url] of Object.entries(media)) {
+    if (!url) continue;
+    try { await engineCall('/media', { id: instId, slot, url }); }
+    catch (error) { log('edit media gagal', instId, slot, error.message); }
+  }
+  for (const [layer, text] of Object.entries(e.texts)) {
+    try { await engineCall('/text', { id: instId, layer, text }); }
+    catch (error) { log('edit teks gagal', instId, layer, error.message); }
+  }
+  for (const l of e.layers) {
+    try { await engineCall('/layer', { id: instId, layer: l.layer, kind: l.kind, values: l.values }); }
+    catch (error) { log('edit layer gagal', instId, l.layer, error.message); }
+  }
+}
+
+/** Muat preset di instance baru, pilih project yang sama, lalu ulangi suntingan. */
+async function loadClone(instId, id) {
+  const source = fs.readFileSync(path.join(dirOf(id), 'source.txt'), 'utf8').trim();
+  await engineCall('/load', { id: instId, source });
+  const summary = summaryOf(id) || {};
+  if (summary.selectedProject) {
+    try { await engineCall('/select', { id: instId, project: summary.selectedProject }); } catch { /* single project */ }
+  }
+  await applyEdits(instId, id);
+}
+
+/* ------------------------------------------------- ekspor akurat (engine) */
+
+function ffmpegRun(args) {
+  return new Promise((resolve, reject) => {
+    const child = spawn('ffmpeg', args, { stdio: ['ignore', 'ignore', 'pipe'] });
+    let err = '';
+    child.stderr.on('data', (c) => { err += String(c); if (err.length > 6000) err = err.slice(-6000); });
+    child.on('error', reject);
+    child.on('close', (code) => (code === 0 ? resolve() : reject(new Error(err.trim().split('\n').pop() || `ffmpeg ${code}`))));
+  });
+}
+
+function probeDuration(file) {
+  return new Promise((resolve) => {
+    const child = spawn('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', file]);
+    let out = '';
+    child.stdout.on('data', (c) => { out += String(c); });
+    child.on('close', () => resolve(Number(out.trim()) || 0));
+    child.on('error', () => resolve(0));
+  });
+}
+
+/**
+ * Ekspor akurat: engine Alight Motion asli, dipecah jadi beberapa segmen yang
+ * dirender paralel di instance terpisah lalu disambung ffmpeg. Satu instance
+ * hanya memakai ~1 core (±4,5 detik/frame di 360p), jadi 3 segmen ≈ 3× cepat.
+ */
 async function engineRender(id, opts) {
   const dir = dirOf(id);
-  // Engine asli CPU-only (~3,5 detik/frame di 360p): batasi supaya user tidak
-  // menunggu berjam-jam. Untuk durasi penuh/resolusi tinggi pakai backend cepat.
-  const height = Math.max(240, Math.min(480, Math.round(opts.height || 360)));
-  const fps = Math.min(30, Math.max(12, Math.round(opts.fps || 24)));
-  const maxMs = 6000;
-  const dur = Math.min(Number(opts.durationMs) || maxMs, maxMs);
+  const summary = summaryOf(id) || {};
+  const height = Math.max(240, Math.min(1080, Math.round(Number(opts.height || 360) / 2) * 2));
+  const fps = Math.min(60, Math.max(12, Math.round(Number(opts.fps || 30))));
+  const want = Number(opts.durationMs) || ENGINE_MAX_MS;
+  const dur = Math.max(400, Math.min(want, ENGINE_MAX_MS));
+  const presetMs = Number(summary.durationMs) || 0;
+  const start = Math.max(0, Math.min(Number(opts.startMs) || 0, Math.max(0, presetMs - dur)));
+
+  const totalFrames = Math.max(2, Math.round((dur * fps) / 1000));
+  // Biaya per frame diukur di box ini: 4,5 dtk di 360p, 15 dtk di 720p.
+  const frameMs = Math.round(FRAME_360P_MS * Math.pow(height / 360, 1.68));
+  const segCount = Math.max(1, Math.min(ENGINE_PARALLEL, Math.floor(totalFrames / 8), memSlots()));
+  const etaMs = Math.round((totalFrames * frameMs) / segCount);
   const out = path.join(dir, `am-${height}x${fps}.mp4`);
+
+  if (etaMs > ENGINE_MAX_WAIT_MS) {
+    const menit = Math.round(etaMs / 60000);
+    const state = {
+      state: 'error', percent: 0, backend: 'engine', height, fps, durationMs: dur,
+      totalFrames, frameMs, segments: segCount, etaMs,
+      error: `Perkiraan ${menit} menit — kelewat lama. Turunkan resolusi ke 360p/480p `
+        + 'atau pendekkan durasi (engine asli CPU-only ±4,5 dtk/frame di 360p).',
+      startedAt: new Date().toISOString(), finishedAt: new Date().toISOString(),
+    };
+    jobs.set(id, state);
+    writeJson(path.join(dir, 'render.json'), state);
+    return state;
+  }
+
+  const segs = [];
+  for (let i = 0; i < segCount; i++) {
+    const a = Math.round((i * totalFrames) / segCount);
+    const b = i === segCount - 1 ? totalFrames : Math.round(((i + 1) * totalFrames) / segCount);
+    segs.push({
+      i, a, b, inst: segCount === 1 ? id : `${id}s${i}`,
+      file: path.join(dir, `seg-${i}.mp4`),
+      startMs: start + Math.round((a * 1000) / fps),
+      durationMs: Math.round(((b - a) * 1000) / fps),
+    });
+  }
+
   const state = {
     state: 'rendering', percent: 0, backend: 'engine', height, fps,
-    durationMs: dur, startMs: Math.min(Number(opts.startMs) || 0, Math.max(0, dur - 500)),
-    note: 'engine: maks 6 detik, 480p, 30fps',
+    durationMs: dur, startMs: start, segments: segCount,
+    frames: 0, totalFrames, frameMs, etaMs,
+    note: `engine asli · ${segCount} segmen paralel · ${height}p${fps}`,
     startedAt: new Date().toISOString(), error: null, result: null, size: 0,
   };
   jobs.set(id, state);
   writeJson(path.join(dir, 'render.json'), state);
 
   try {
-    await engineCall('/render', {
-      id,
-      opts: {
-        height,
-        fps,
-        startMs: state.startMs,
-        durationMs: state.durationMs || undefined,
-        outputFile: out,
-        overwrite: true,
-        quality: opts.quality || 'high',
-      },
-    });
+    for (const s of segs) if (fs.existsSync(s.file)) fs.rmSync(s.file, { force: true });
+    await Promise.all(segs.map(async (s) => {
+      if (s.inst === id) await engineReady(id);
+      else await loadClone(s.inst, id);
+      await engineCall('/render', {
+        id: s.inst,
+        opts: {
+          height, fps, startMs: s.startMs, durationMs: s.durationMs,
+          outputFile: s.file, overwrite: true, quality: opts.quality || 'high',
+        },
+      });
+    }));
   } catch (error) {
     Object.assign(state, { state: 'error', error: error.message, finishedAt: new Date().toISOString() });
     writeJson(path.join(dir, 'render.json'), state);
@@ -472,27 +621,59 @@ async function engineRender(id, opts) {
 
   const timer = setInterval(async () => {
     try {
-      const pr = await engineCall(`/progress?id=${encodeURIComponent(id)}`);
-      const job = pr.job || {};
-      state.percent = Math.min(99, Number(job.percent) || state.percent);
-      state.frames = job.frame;
-      state.totalFrames = job.totalFrames;
-      if (job.state === 'done') {
+      const rows = await Promise.all(segs.map((s) =>
+        engineCall(`/progress?id=${encodeURIComponent(s.inst)}`).then((r) => r.job || {}).catch(() => ({}))));
+      let done = 0;
+      let frames = 0;
+      let failed = null;
+      rows.forEach((job, i) => {
+        if (job.state === 'done') done += 1;
+        else if (job.state === 'error') failed = job.error || 'segmen gagal';
+        frames += Number(job.frame) || (job.state === 'done' ? segs[i].b - segs[i].a : 0);
+      });
+      state.frames = frames;
+      state.percent = Math.min(99, Math.round((frames / totalFrames) * 100));
+      state.segmentsDone = done;
+
+      if (failed) {
         clearInterval(timer);
-        const size = fs.existsSync(out) ? fs.statSync(out).size : 0;
-        Object.assign(state, {
-          state: size > 2000 ? 'done' : 'error', percent: 100, size,
-          finishedAt: new Date().toISOString(),
-          result: size > 2000 ? `/ampreset/api/am/result?id=${id}&backend=engine` : null,
-          error: size > 2000 ? null : 'hasil kosong',
-        });
-      } else if (job.state === 'error') {
-        clearInterval(timer);
-        Object.assign(state, { state: 'error', error: job.error || 'render gagal', finishedAt: new Date().toISOString() });
+        Object.assign(state, { state: 'error', error: failed, finishedAt: new Date().toISOString() });
+        writeJson(path.join(dir, 'render.json'), state);
+        return;
       }
-      writeJson(path.join(dir, 'render.json'), state);
+      if (done === segs.length) {
+        clearInterval(timer);
+        Object.assign(state, { percent: 99, joining: true });
+        writeJson(path.join(dir, 'render.json'), state);
+        try {
+          const missing = segs.filter((s) => !fs.existsSync(s.file) || fs.statSync(s.file).size < 2000);
+          if (missing.length) throw new Error(`segmen ${missing.map((s) => s.i).join(',')} kosong`);
+          const list = path.join(dir, 'segments.txt');
+          fs.writeFileSync(list, segs.map((s) => `file '${s.file.replace(/'/g, "'\\''")}'`).join('\n'));
+          await ffmpegRun(['-y', '-f', 'concat', '-safe', '0', '-i', list, '-c', 'copy', '-movflags', '+faststart', out]);
+          const got = await probeDuration(out);
+          const wantSec = dur / 1000;
+          if (!got || Math.abs(got - wantSec) > 0.25) {
+            await ffmpegRun(['-y', '-f', 'concat', '-safe', '0', '-i', list, '-c:v', 'libx264', '-crf', '18',
+              '-preset', 'veryfast', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '192k', out]);
+          }
+          const size = fs.existsSync(out) ? fs.statSync(out).size : 0;
+          Object.assign(state, {
+            state: size > 2000 ? 'done' : 'error', percent: 100, size, joining: false,
+            durationSec: Number((await probeDuration(out)).toFixed(2)),
+            finishedAt: new Date().toISOString(),
+            result: size > 2000 ? `/ampreset/api/am/result?id=${id}&backend=engine` : null,
+            error: size > 2000 ? null : 'hasil kosong',
+          });
+          for (const s of segs) fs.rmSync(s.file, { force: true });
+          log('engine render', id, height, fps, segs.length, 'segmen', size);
+        } catch (error) {
+          Object.assign(state, { state: 'error', error: error.message, joining: false, finishedAt: new Date().toISOString() });
+        }
+        writeJson(path.join(dir, 'render.json'), state);
+      }
     } catch { /* engine sibuk */ }
-  }, 3000);
+  }, 2500);
   timer.unref?.();
 
   return state;

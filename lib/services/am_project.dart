@@ -262,6 +262,11 @@ class AmJob {
     this.error,
     this.result,
     this.size = 0,
+    this.etaMs,
+    this.frameMs,
+    this.frames,
+    this.totalFrames,
+    this.segments,
   });
 
   final String state; // idle | queued | rendering | done | error
@@ -272,6 +277,19 @@ class AmJob {
   final String? error;
   final String? result;
   final int size;
+  final int? etaMs;
+  final int? frameMs;
+  final int? frames;
+  final int? totalFrames;
+  final int? segments;
+
+  /// Sisa waktu perkiraan (ms) berdasarkan progres terkini.
+  int get remainingMs {
+    final total = etaMs;
+    if (total == null) return 0;
+    final left = ((100 - percent) / 100).clamp(0.0, 1.0);
+    return (total * left).round();
+  }
 
   bool get isDone => state == 'done';
   bool get isRunning => state == 'queued' || state == 'rendering';
@@ -286,5 +304,10 @@ class AmJob {
         error: j['error']?.toString(),
         result: j['result']?.toString(),
         size: (j['size'] as num?)?.toInt() ?? 0,
+        etaMs: (j['etaMs'] as num?)?.toInt(),
+        frameMs: (j['frameMs'] as num?)?.toInt(),
+        frames: (j['frames'] as num?)?.toInt(),
+        totalFrames: (j['totalFrames'] as num?)?.toInt(),
+        segments: (j['segments'] as num?)?.toInt(),
       );
 }

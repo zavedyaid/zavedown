@@ -792,7 +792,9 @@ class _AmImportScreenState extends State<AmImportScreen> {
       _Stage.done => 'Render versi lain',
       _ => 'Render preset ini',
     };
-    final maxDur = project.durationSec.clamp(1, 60);
+    final engine = _backend == 'engine';
+    // Engine asli CPU-only: 360p ±4,5 dtk/frame, 480p ±7 dtk, 720p ±15 dtk.
+    final maxDur = project.durationSec.clamp(1, engine ? 20 : 15);
     return NeoCard(
       padding: const EdgeInsets.all(14),
       child: Column(
@@ -817,14 +819,22 @@ class _AmImportScreenState extends State<AmImportScreen> {
                 label: 'Akurat (engine AM)',
                 small: true,
                 filled: _backend == 'engine',
-                onTap: running ? null : () => setState(() => _backend = 'engine'),
+                onTap: running
+                    ? null
+                    : () => setState(() {
+                          _backend = 'engine';
+                          if (_quality > 720 || _quality < 360) _quality = 360;
+                          if (_fps > 30) _fps = 30;
+                        }),
               ),
             ],
           ),
           const SizedBox(height: 6),
-          _chips('Kualitas', [360, 720, 1080], _quality, (v) => setState(() => _quality = v),
+          _chips('Kualitas', engine ? const [360, 480, 720] : const [720, 1080],
+              _quality.clamp(engine ? 360 : 720, engine ? 720 : 1080),
+              (v) => setState(() => _quality = v),
               running: running, sub: sub, line: line),
-          _chips('FPS', [30, 60], _fps, (v) => setState(() => _fps = v),
+          _chips('FPS', engine ? const [30] : const [30, 60], _fps, (v) => setState(() => _fps = v),
               running: running, sub: sub, line: line),
           _chips(
             'Durasi',
@@ -846,6 +856,16 @@ class _AmImportScreenState extends State<AmImportScreen> {
                 color: ZavColors.accent,
               ),
             ),
+            const SizedBox(height: 8),
+            if (engine && _job != null && _job!.etaMs != null)
+              Text(
+                _job!.isRunning
+                    ? '±${((_job!.remainingMs + 59999) ~/ 60000).clamp(1, 999)} menit lagi · '
+                        '${_job!.frames ?? 0}/${_job!.totalFrames ?? 0} frame · '
+                        '${_job!.segments ?? 1} segmen paralel'
+                    : 'Total ±${(_job!.etaMs! / 60000).toStringAsFixed(0)} menit',
+                style: TextStyle(fontFamily: 'DMMono', fontSize: 9.5, height: 1.5, color: line),
+              ),
             const SizedBox(height: 10),
           ],
           NeoButton(
@@ -858,10 +878,11 @@ class _AmImportScreenState extends State<AmImportScreen> {
           ),
           const SizedBox(height: 6),
           Text(
-            _backend == 'engine'
-                ? 'Mesin akurat = engine Alight Motion asli: hasil sama dengan AM, '
-                  'tapi CPU-only ±3,5 detik per frame — dibatasi 6 detik, 480p, 30fps. '
-                  'Untuk durasi penuh / 1080p60 pakai mesin Cepat.'
+            engine
+                ? 'Mesin akurat = engine Alight Motion asli, hasil identik AM. '
+                  'CPU-only: ±4,5 dtk/frame di 360p, ±7 dtk di 480p, ±15 dtk di 720p. '
+                  'Render dipecah 3 segmen paralel, jadi total dibagi ~3. '
+                  'Di atas ~20 menit ditolak — turunkan resolusi/durasi, atau pakai mesin Cepat.'
                 : 'Mesin cepat (canvas): ±10 detik per detik video di 1080p60, '
                   'lebih cepat di 360p/720p. Hasil masuk folder Download.',
             style: TextStyle(fontFamily: 'DMMono', fontSize: 9.5, height: 1.5, color: sub),
