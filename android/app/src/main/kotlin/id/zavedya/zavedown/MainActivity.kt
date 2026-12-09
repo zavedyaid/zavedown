@@ -141,7 +141,11 @@ class MainActivity : FlutterActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, STORAGE_CHANNEL)
             .setMethodCallHandler { call, result ->
                 when (call.method) {
-                    "downloadsDir" -> downloadsDir(call.argument<Boolean>("prompt") ?: false, result)
+                    "downloadsDir" -> downloadsDir(
+                        call.argument<Boolean>("prompt") ?: false,
+                        call.argument<String>("kind"),
+                        result,
+                    )
                     "storageStatus" -> result.success(storageStatus())
                     "requestPermissions" -> {
                         requestStoragePermission()
@@ -195,14 +199,16 @@ class MainActivity : FlutterActivity() {
     }
 
     /**
-     * Returns the absolute path of Download/ZaveDown, asking for the permission
-     * that makes it writable. Android 11+ needs "all files access"; older
-     * versions just need WRITE_EXTERNAL_STORAGE.
+     * Returns the absolute path of the public ZaveDown folder for [kind]:
+     * image -> Pictures/ZaveDown, video -> Movies/ZaveDown, audio ->
+     * Music/ZaveDown, files (null) -> Download/ZaveDown. Pictures/Movies/Music
+     * are the folders the Gallery app scans, so downloads show up there;
+     * Download alone never appears in the Gallery.
      *
      * The app calls this again after the user comes back from Settings, so a
      * permission error is a prompt, not a dead end.
      */
-    private fun downloadsDir(prompt: Boolean, result: MethodChannel.Result) {
+    private fun downloadsDir(prompt: Boolean, kind: String?, result: MethodChannel.Result) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             if (!Environment.isExternalStorageManager()) {
                 if (prompt) openAllFilesSettings()
@@ -224,8 +230,15 @@ class MainActivity : FlutterActivity() {
             }
         }
         try {
+            // Media (image/video/audio) ke folder yang dipindai Galeri; files ke Download.
+            val base = when (kind) {
+                "image" -> Environment.DIRECTORY_PICTURES
+                "video" -> Environment.DIRECTORY_MOVIES
+                "audio" -> Environment.DIRECTORY_MUSIC
+                else -> Environment.DIRECTORY_DOWNLOADS
+            }
             val dir = File(
-                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                Environment.getExternalStoragePublicDirectory(base),
                 "ZaveDown",
             )
             if (!dir.exists() && !dir.mkdirs()) {
@@ -249,15 +262,55 @@ class MainActivity : FlutterActivity() {
             return
         }
         try {
+            val mime = getMimeType(path)
             MediaScannerConnection.scanFile(
                 applicationContext,
                 arrayOf(file.absolutePath),
-                null,
+                if (mime != null) arrayOf(mime) else null,
             ) { _, uri ->
-                main.post { result.success(uri?.toString()) }
+                main.post {
+                    result.success(uri?.toString())
+                    // Also broadcast for older devices
+                    if (uri == null) {
+                        val intent = Intent(Intent.ACTION_MEDIA_SCANNER_SCAN_FILE, Uri.fromFile(file))
+                        applicationContext.sendBroadcast(intent)
+                    }
+                }
             }
         } catch (t: Throwable) {
             result.error("scan-failed", t.message ?: t.toString(), null)
+        }
+    }
+
+    /** Mime type dari ekstensi, dipakai MediaScannerConnection supaya Galeri
+     *  langsung mengenali file sebagai image/video/audio. */
+    private fun getMimeType(path: String): String? {
+        val ext = path.substringAfterLast('.', "").lowercase()
+        return when (ext) {
+            "jpg", "jpeg" -> "image/jpeg"
+            "png" -> "image/png"
+            "gif" -> "image/gif"
+            "webp" -> "image/webp"
+            "bmp" -> "image/bmp"
+            "heic", "heif" -> "image/heic"
+            "avif" -> "image/avif"
+            "mp4" -> "video/mp4"
+            "mkv" -> "video/x-matroska"
+            "webm" -> "video/webm"
+            "mov" -> "video/quicktime"
+            "avi" -> "video/x-msvideo"
+            "m4v" -> "video/x-m4v"
+            "3gp" -> "video/3gpp"
+            "mp3" -> "audio/mpeg"
+            "m4a" -> "audio/mp4"
+            "aac" -> "audio/aac"
+            "ogg", "oga" -> "audio/ogg"
+            "opus" -> "audio/opus"
+            "wav" -> "audio/wav"
+            "flac" -> "audio/flac"
+            "zip" -> "application/zip"
+            "apk" -> "application/vnd.android.package-archive"
+            else -> null
         }
     }
 
