@@ -11,7 +11,7 @@ import android.os.Build
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
-import android.provider.MediaScannerConnection
+import android.media.MediaScannerConnection
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.provider.Settings
