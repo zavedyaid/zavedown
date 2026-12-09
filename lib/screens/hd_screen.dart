@@ -296,6 +296,7 @@ class _HdScreenState extends State<HdScreen> {
       } finally {
         await sink.close();
       }
+      await PublicStorage.scanMedia(file.path);
       if (!mounted) return;
       setState(() {
         _savedVideoPath = file.path;
@@ -327,6 +328,7 @@ class _HdScreenState extends State<HdScreen> {
       final stamp = DateTime.now().millisecondsSinceEpoch;
       final file = await _target('hd-$stamp.jpg');
       await file.writeAsBytes(out.bytes, flush: true);
+      await PublicStorage.scanMedia(file.path);
       if (!mounted) return;
       zavToast(context, 'Foto HD disimpan: ${file.path}');
     } catch (e) {

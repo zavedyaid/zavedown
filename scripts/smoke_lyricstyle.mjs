@@ -55,8 +55,8 @@ else {
 // ── 2. thumbnail ───────────────────────────────────────────────────────────
 console.log('2. thumbnail');
 const sample = [
-  ['sinema', 'cinematic'],
-  ['sinema', 'tokyo-neon'],
+  ['sinema', 'medium-onedark'],
+  ['sinema', 'wide-solar'],
   ['cepat', 'cream-center-glow'],
 ];
 for (const [engine, variant] of sample) {
@@ -89,7 +89,8 @@ async function render(body, label, wantSeconds) {
   });
   if (res.status !== 202) return bad(`render ${label}`, `HTTP ${res.status} ${JSON.stringify(res.body).slice(0, 120)}`);
   const code = res.body.code;
-  for (let i = 0; i < 120; i++) {
+  // Render sinema tanpa GPU ~2 dtk/frame: klip 5 dtk @30fps ≈ 5 menit.
+  for (let i = 0; i < 420; i++) {
     await new Promise((r) => setTimeout(r, 2000));
     const st = await json(`${base}/api/status?code=${code}`);
     if (st.body.state === 'done') {
@@ -119,16 +120,16 @@ const lines = [
   { t: 2, text: 'baris dua' },
   { t: 4, text: 'baris tiga' },
 ];
-console.log('4. render 5 detik');
+console.log('4. render 5 detik (engine sinema)');
 await render({
-  engine: 'kode', variant: 'vscode-cinema', theme: 'vscode-dracula', fx: 'typing-zoom',
+  engine: 'sinema', variant: 'medium-onedark',
   start: 0, duration: 5, fps: 30, quality: '720', audio: audioId, title: 'smoke', lines,
-}, 'kode', 5);
+}, 'sinema', 5);
 
 if (withEnrai) {
   console.log('5. render sinema 3 detik (lambat, tanpa GPU)');
   await render({
-    engine: 'sinema', variant: 'cinematic', start: 0, duration: 3, fps: 30,
+    engine: 'sinema', variant: 'medium-onedark', start: 0, duration: 3, fps: 30,
     quality: '720', audio: audioId, title: 'smoke3d', lines,
   }, 'sinema', 3);
 }

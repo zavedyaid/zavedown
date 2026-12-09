@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -12,6 +13,7 @@ import '../core/ui.dart';
 import '../services/http_client.dart';
 import '../services/lyric_catalog.dart';
 import '../services/lyric_style.dart';
+import '../services/fgsi_lyric_style.dart';
 import '../services/lyric_sync.dart';
 import '../services/storage.dart';
 import '../services/video_picker.dart';
@@ -26,11 +28,13 @@ class LyricStudioScreen extends StatefulWidget {
     super.key,
     this.catalogApi = const LyricCatalogApi(),
     this.styleApi = const LyricStyleApi(),
+    this.fgsiApi,
   });
 
   /// Bisa diisi versi tiruan saat test; default memakai server asli.
   final LyricCatalogApi catalogApi;
   final LyricStyleApi styleApi;
+  final FgsiLyricStyle? fgsiApi;
 
   @override
   State<LyricStudioScreen> createState() => _LyricStudioScreenState();
@@ -106,6 +110,11 @@ class _LyricStudioScreenState extends State<LyricStudioScreen> {
   Timer? _timer;
   String? _error;
 
+  /// Engine kedua: renderer vscode-lyric-studio (FGSI) lewat API publiknya.
+  FgsiLyricStyle? _fgsi;
+  FgsiTask? _fgsiTask;
+  bool _useFgsi = false;
+
   String? _videoPath;
   VideoPlayerController? _player;
   int? _renderSeconds;
@@ -113,6 +122,7 @@ class _LyricStudioScreenState extends State<LyricStudioScreen> {
   @override
   void initState() {
     super.initState();
+    _fgsi = widget.fgsiApi ?? FgsiLyricStyle();
     _loadCatalog();
   }
 
@@ -571,6 +581,58 @@ class _LyricStudioScreenState extends State<LyricStudioScreen> {
     return typed.isEmpty ? 'lirik' : typed;
   }
 
+  /// Kalau dipilih, render lewat FGSI v2 terpisah yang memakai lagu file HP.
+  /// Field dipakai saat `_start()`: kalau tidak null, `_startFgsi()` bikin
+  /// spec.json dari `_audioFile` + lirik + pengaturan yang sama.
+
+  Future<FgsiTask> _startFgsi(List<MapEntry<double, String>> lines, String title) async {
+    final api = widget.fgsiApi;
+    if (api == null) throw HttpError('Mode FGSI belum diaktifkan');
+    final audioFile = _audioFile;
+    if (audioFile == null) throw HttpError('Pilih file lagu dulu untuk mode FGSI');
+    final audioBytes = await audioFile.readAsBytes();
+    final spec = jsonEncode({
+      'fps': _fps,
+      'resolution': _quality == '360' ? 360 : 720,
+      'format': 'txt',
+      'title': title,
+      'filename': _titleForRender(),
+      'colors': {
+        'kw': '#4fc1ff',
+        'strGold': '#ffd75e',
+        'accent': '#7a5af8',
+        'comment': '#5b5b5b',
+      },
+      'zoom': 1.1,
+      'audio': {
+        'start': _clipStart < 0 ? 0.0 : _clipStart,
+        'fadeIn': 0.15,
+        'fadeOut': 1.5,
+      },
+      'duration': _clip.toDouble(),
+      'lines': [
+        for (var i = 0; i < lines.length; i++)
+          {
+            'num': (i + 1).toString().padLeft(2, '0'),
+            'indent': 0,
+            'tokens': [
+              {
+                'text': lines[i].value.trim(),
+                'color': 'strGold',
+                't0': lines[i].key - _clipStart,
+                't1': (lines[i].key - _clipStart) + 2.2,
+              },
+            ],
+          },
+      ],
+    });
+    return api.submit(
+      specBytes: utf8.encode(spec),
+      audioBytes: audioBytes,
+      audioName: _audioName.isEmpty ? 'audio.mp3' : _audioName,
+    );
+  }
+
   Future<void> _start() async {
     final variantId = _variantId;
     if (variantId == null) return;
@@ -614,6 +676,31 @@ class _LyricStudioScreenState extends State<LyricStudioScreen> {
       _videoPath = null;
       _progress = 0;
     });
+
+    if (_useFgsi) {
+      final title = _titleForRender();
+      try {
+        setState(() {
+          _stage = _Stage.uploading;
+          _fgsiTask = null;
+        });
+        final task = await _startFgsi(lines, title);
+        if (!mounted) return;
+        setState(() {
+          _fgsiTask = task;
+          _stage = _Stage.rendering;
+        });
+        _pollFgsi();
+      } catch (e) {
+        if (mounted) {
+          setState(() {
+            _error = e.toString();
+            _stage = _Stage.idle;
+          });
+        }
+      }
+      return;
+    }
 
     try {
       // 1. Audio: dari YouTube sudah di server, file HP diunggah sekali.
@@ -666,6 +753,82 @@ class _LyricStudioScreenState extends State<LyricStudioScreen> {
         });
       }
     }
+  }
+
+  void _pollFgsi() {
+    final api = _fgsi;
+    var id = _fgsiTask?.id;
+    if (api == null || id == null || id.isEmpty) {
+      setState(() {
+        _error = 'Task FGSI tidak punya ID';
+        _stage = _Stage.idle;
+      });
+      return;
+    }
+    _timer?.cancel();
+    _timer = Timer.periodic(const Duration(seconds: 3), (timer) async {
+      try {
+        var task = await api.status(id!);
+        if (!mounted) return;
+        setState(() => _fgsiTask = task);
+        if (task.failed) {
+          timer.cancel();
+          setState(() {
+            _error = task.error ?? 'Render FGSI gagal';
+            _stage = _Stage.idle;
+          });
+          return;
+        }
+        if (!task.done) return;
+        timer.cancel();
+        final downloadUrl = task.downloadUrl;
+        if (downloadUrl == null || downloadUrl.isEmpty) {
+          setState(() {
+            _error = 'FGSI selesai tanpa URL video';
+            _stage = _Stage.idle;
+          });
+          return;
+        }
+        setState(() {
+          _stage = _Stage.fetching;
+          _progress = 0;
+        });
+        final response = await api.download(downloadUrl);
+        final name = lyricFileName(_titleForRender());
+        var file = await _target(name);
+        if (await file.exists()) {
+          final dot = name.lastIndexOf('.');
+          file = await _target('${name.substring(0, dot)} ${DateTime.now().millisecondsSinceEpoch}.mp4');
+        }
+        await file.writeAsBytes(response.bodyBytes, flush: true);
+        await PublicStorage.scanMedia(file.path);
+        if (!mounted) return;
+        await _player?.dispose();
+        _player = VideoPlayerController.file(file);
+        await _player!.initialize();
+        await _player!.setLooping(true);
+        await _player!.play();
+        if (!mounted) return;
+        setState(() {
+          _videoPath = file.path;
+          _stage = _Stage.done;
+          _progress = 1;
+          _renderSeconds = task.duration?.round();
+        });
+        zavToast(context, 'Video FGSI siap');
+      } catch (e) {
+        if (!mounted) return;
+        if (e is SocketException || e is TimeoutException || e is HttpException) {
+          // Gangguan jaringan sementara: terus polling sampai task siap atau gagal.
+          return;
+        }
+        timer.cancel();
+        setState(() {
+          _error = e.toString();
+          _stage = _Stage.idle;
+        });
+      }
+    });
   }
 
   void _poll(String code) {
@@ -730,9 +893,10 @@ class _LyricStudioScreenState extends State<LyricStudioScreen> {
           }
         }
         await sink.flush();
-      } finally {
-        await sink.close();
-      }
+    } finally {
+      await sink.close();
+    }
+    await PublicStorage.scanMedia(file.path);
       if (!mounted) return;
       await _player?.dispose();
       _player = VideoPlayerController.file(file);
@@ -762,20 +926,30 @@ class _LyricStudioScreenState extends State<LyricStudioScreen> {
     return File('${dir.path}/$name');
   }
 
-  String get _stageLabel => switch (_stage) {
-    _Stage.uploading => 'Upload audio ${(_progress * 2 * 100).round()}%',
-    _Stage.rendering => switch (_job) {
-      null => 'Kirim ke server…',
-      final j when j.state == 'queued' => 'Dalam antrean…',
-      final j => switch (j.progress) {
-        null => 'Dirender di server…',
-        final p => 'Dirender di server… ${(p * 100).round()}%',
+  /// Label tombol utama menunjukkan renderer aktif supaya jelas hasil dari mana.
+  String get _stageLabel {
+    final renderer = _useFgsi ? 'FGSI' : 'server';
+    return switch (_stage) {
+      _Stage.uploading => 'Upload audio ke $renderer ${(_progress * 2 * 100).round()}%',
+      _Stage.rendering => switch (_useFgsi) {
+        true => switch (_fgsiTask?.phase) {
+          null => 'Dirender di FGSI…',
+          final p => 'Dirender di FGSI… $p',
+        },
+        false => switch (_job) {
+          null => 'Kirim ke server…',
+          final j when j.state == 'queued' => 'Dalam antrean…',
+          final j => switch (j.progress) {
+            null => 'Dirender di server…',
+            final p => 'Dirender di server… ${(p * 100).round()}%',
+          },
+        },
       },
-    },
-    _Stage.fetching => 'Ambil video ${(_progress * 100).round()}%',
-    _Stage.done => 'Bikin lagi',
-    _Stage.idle => 'Render video',
-  };
+      _Stage.fetching => 'Ambil video ${(_progress * 100).round()}%',
+      _Stage.done => 'Bikin lagi',
+      _Stage.idle => _useFgsi ? 'Render FGSI v2' : 'Render video',
+    };
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1442,6 +1616,25 @@ class _LyricStudioScreenState extends State<LyricStudioScreen> {
             '4. GAYA',
             style: TextStyle(fontSize: 11, letterSpacing: 1.4, color: sub),
           ),
+          const SizedBox(height: 8),
+          SegmentedButton<bool>(
+            segments: const [
+              ButtonSegment(value: false, label: Text('Studio Lama')),
+              ButtonSegment(value: true, label: Text('Studio FGSI v2')),
+            ],
+            selected: {_useFgsi},
+            onSelectionChanged: _busy
+                ? null
+                : (selection) => setState(() => _useFgsi = selection.first),
+          ),
+          if (_useFgsi) ...[
+            const SizedBox(height: 8),
+            Text(
+              'Renderer FGSI publik · ${FgsiLyricStyle.baseUrl}\n'
+              'Lagu YouTube tetap memakai Studio Lama. Pilih file audio untuk FGSI.',
+              style: TextStyle(fontSize: 11, color: sub),
+            ),
+          ],
           const SizedBox(height: 4),
           Text(
             _engineSummary(engine),

@@ -223,6 +223,7 @@ class _AmPresetScreenState extends State<AmPresetScreen> {
       } finally {
         await sink.close();
       }
+      await PublicStorage.scanMedia(file.path);
       if (!mounted) return;
       await _player?.dispose();
       _player = VideoPlayerController.file(file);

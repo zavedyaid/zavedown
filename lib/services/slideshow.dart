@@ -55,6 +55,7 @@ class SlideBundle {
     final dir = await _outputDir(SaveKind.files);
     final file = File('${dir.path}/${_slug(result.title)}-slides.zip');
     await file.writeAsBytes(bytes, flush: true);
+    await PublicStorage.scanMedia(file.path);
     return file;
   }
 
@@ -92,6 +93,7 @@ class SlideBundle {
     if (ok == null || !await out.exists() || await out.length() < 1024) {
       throw HttpError('Gagal merender video (encoder menolak)');
     }
+    await PublicStorage.scanMedia(out.path);
     return out;
   }
 

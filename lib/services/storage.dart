@@ -124,10 +124,18 @@ class PublicStorage {
   /// [prompt] = boleh membuka layar izin kalau belum diizinkan. Unduhan
   /// memakai prompt hanya sekali (supaya tidak menusuk tiap file); tombol di
   /// Pengaturan selalu prompt.
-  static Future<Directory?> downloadsDir({bool prompt = false}) async {
+  ///
+  /// [kind] = nama subfolder jenis file (`image`/`video`/`audio`/`files`);
+  /// native memilih folder publik sesuai jenis — image ke Pictures, video ke
+  /// Movies, audio ke Music (folder yang dipindai Galeri), files ke Download.
+  static Future<Directory?> downloadsDir({
+    bool prompt = false,
+    String? kind,
+  }) async {
     try {
       final path = await _channel.invokeMethod<String>('downloadsDir', {
         'prompt': prompt,
+        if (kind != null) 'kind': kind,
       });
       if (path == null || path.isEmpty) return null;
       final dir = Directory(path);
@@ -151,10 +159,14 @@ class PublicStorage {
     return _privateRoot();
   }
 
-  /// Folder akhir untuk satu jenis file: `Download/ZaveDown/image`,
-  /// `.../video`, `.../audio`, atau `.../files`. Folder dibuat kalau belum ada.
+  /// Folder akhir untuk satu jenis file: `Pictures/ZaveDown/image`,
+  /// `Movies/ZaveDown/video`, `Music/ZaveDown/audio`, atau
+  /// `Download/ZaveDown/files` — media ditaruh di folder yang dipindai
+  /// Galeri, bukan di Download. Folder dibuat kalau belum ada.
   static Future<Directory> saveDir(SaveKind kind, {bool prompt = false}) async {
-    final root = await saveRoot(prompt: prompt);
+    final root =
+        await downloadsDir(prompt: prompt, kind: kind.folder) ??
+        await _privateRoot();
     final dir = Directory('${root.path}/${kind.folder}');
     if (!await dir.exists()) await dir.create(recursive: true);
     return dir;

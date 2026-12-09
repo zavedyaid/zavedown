@@ -189,6 +189,7 @@ class _PosterScreenState extends State<PosterScreen> {
       final stamp = DateTime.now().millisecondsSinceEpoch;
       final file = await _target('auralys-$stamp.png');
       await file.writeAsBytes(png, flush: true);
+      await PublicStorage.scanMedia(file.path);
       if (!mounted) return;
       zavToast(context, 'Poster disimpan: ${file.path}');
     } catch (e) {

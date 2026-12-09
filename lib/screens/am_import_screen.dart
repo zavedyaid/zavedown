@@ -184,6 +184,7 @@ class _AmImportScreenState extends State<AmImportScreen> {
       } finally {
         await sink.close();
       }
+      await PublicStorage.scanMedia(file.path);
       if (!mounted) return;
       await _player?.dispose();
       _player = VideoPlayerController.file(file);
