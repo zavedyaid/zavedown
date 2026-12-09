@@ -8,6 +8,7 @@ import 'services/config.dart';
 import 'services/download_manager.dart';
 import 'services/engine.dart';
 import 'services/history_store.dart';
+import 'services/storage.dart';
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final config = await AppConfig.load();
@@ -15,7 +16,26 @@ void main() async {
   final manager = DownloadManager(history: history, prefs: config.prefs);
   // Antrian + jadwal dari sesi sebelumnya dipulihkan sebelum UI tampil.
   unawaited(manager.restore());
+  // File unduhan lama yang masih di akar folder ZaveDown (sebelum fitur
+  // subfolder) dipindah ke image/video/audio/files, dan jejak galerinya
+  // diarahkan ke lokasi baru.
+  unawaited(_migrateLegacyFiles(history));
   runApp(ZaveDownApp(config: config, history: history, manager: manager));
+}
+
+Future<void> _migrateLegacyFiles(HistoryStore history) async {
+  try {
+    final root = await PublicStorage.saveRoot();
+    final moves = PublicStorage.migrateRoot(root);
+    if (moves.isEmpty) return;
+    final byFrom = {for (final m in moves) m.from: m.to};
+    for (final r in List<HistoryRecord>.from(history.records)) {
+      final to = byFrom[r.path];
+      if (to != null) await history.relocate(r.path, to);
+    }
+  } catch (_) {
+    // Migrasi gagal: biarkan, jangan sampai menghalangi app dibuka.
+  }
 }
 
 class ZaveDownApp extends StatefulWidget {

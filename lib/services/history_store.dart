@@ -151,6 +151,16 @@ class HistoryStore extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Perbarui path galeri setelah file dipindahkan oleh migrasi penyimpanan.
+  Future<void> relocate(String from, String to) async {
+    _load();
+    final i = _records.indexWhere((e) => e.path == from);
+    if (i < 0) return;
+    _records[i] = _records[i].copyWith(path: to);
+    await _save();
+    notifyListeners();
+  }
+
   Future<void> remove(String path) async {
     _load();
     _records.removeWhere((e) => e.path == path);

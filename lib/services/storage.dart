@@ -44,6 +44,14 @@ enum SaveKind {
 }
 
 
+/// Satu pemindahan file oleh [PublicStorage.migrateRoot].
+class LegacyMove {
+  const LegacyMove({required this.from, required this.to});
+
+  final String from;
+  final String to;
+}
+
 /// Status izin simpan menurut Android.
 class StoragePermission {
   const StoragePermission({
@@ -164,11 +172,61 @@ class PublicStorage {
     return Directory('${dir.path}/ZaveDown');
   }
 
+  /// Pindahkan sekali jalan semua file yang masih nongol di akar [root]
+  /// (hasil unduhan sebelum fitur subfolder) ke subfoldernya sesuai ekstensi
+  /// (`image`, `video`, `audio`, `files`). Folder dan file tersembunyi tidak
+  /// disentuh; nama bentrok diberi akhiran `-2`, `-3`, … Tanpa pembacaan
+  /// Flutter/Android, jadi bisa diuji unit.
+  static List<LegacyMove> migrateRoot(Directory root) {
+    final moves = <LegacyMove>[];
+    List<FileSystemEntity> entries;
+    try {
+      entries = root.listSync();
+    } catch (_) {
+      return moves;
+    }
+    for (final e in entries) {
+      if (e is! File) continue;
+      final name = e.uri.pathSegments.last;
+      if (name.startsWith('.')) continue;
+      final kind = SaveKind.ofPath(name);
+      final dir = Directory('${root.path}/${kind.folder}');
+      try {
+        if (!dir.existsSync()) dir.createSync(recursive: true);
+        var target = '${dir.path}/$name';
+        var n = 1;
+        final dot = name.lastIndexOf('.');
+        final stem = dot > 0 ? name.substring(0, dot) : name;
+        final ext = dot > 0 ? name.substring(dot) : '';
+        while (File(target).existsSync()) {
+          n++;
+          target = '${dir.path}/$stem-$n$ext';
+        }
+        final moved = e.renameSync(target);
+        moves.add(LegacyMove(from: e.path, to: moved.path));
+      } catch (_) {
+        // Satu file yang gagal tidak menghentikan sisanya.
+      }
+    }
+    return moves;
+  }
+
   static Future<void> openSettings() async {
     try {
       await _channel.invokeMethod('openAllFilesSettings');
     } catch (_) {
       // platform tanpa Settings (test/desktop): tidak ada yang bisa dibuka
+    }
+  }
+
+  /// Minta Android mengindeks sebuah file ke MediaStore (Galeri/Files).
+  /// Wajib dipanggil setelah menulis file ke folder publik, kalau tidak
+  /// Galeri tidak akan menampilkan file yang baru dibuat.
+  static Future<void> scanMedia(String path) async {
+    try {
+      await _channel.invokeMethod('scanMedia', {'path': path});
+    } catch (_) {
+      // scan gagal bukan bencana: file tetap ada, tinggal muncul beda waktu.
     }
   }
 }

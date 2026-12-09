@@ -11,6 +11,8 @@ import android.os.Build
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.provider.MediaScannerConnection
+import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.provider.Settings
 import io.flutter.embedding.android.FlutterActivity
@@ -149,6 +151,9 @@ class MainActivity : FlutterActivity() {
                         openAllFilesSettings()
                         result.success(true)
                     }
+                    "scanMedia" -> {
+                        scanMedia(call.argument<String>("path"), result)
+                    }
                     else -> result.notImplemented()
                 }
             }
@@ -230,6 +235,29 @@ class MainActivity : FlutterActivity() {
             result.success(dir.absolutePath)
         } catch (t: Throwable) {
             result.error("storage", t.message ?: t.toString(), null)
+        }
+    }
+
+    private fun scanMedia(path: String?, result: MethodChannel.Result) {
+        if (path.isNullOrBlank()) {
+            result.error("bad-args", "path kosong", null)
+            return
+        }
+        val file = File(path)
+        if (!file.isFile || !file.exists()) {
+            result.error("not-found", "File tidak ditemukan", null)
+            return
+        }
+        try {
+            MediaScannerConnection.scanFile(
+                applicationContext,
+                arrayOf(file.absolutePath),
+                null,
+            ) { _, uri ->
+                main.post { result.success(uri?.toString()) }
+            }
+        } catch (t: Throwable) {
+            result.error("scan-failed", t.message ?: t.toString(), null)
         }
     }
 

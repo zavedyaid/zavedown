@@ -117,6 +117,7 @@ class FileDownloader {
       onProgress: onProgress,
       shouldCancel: shouldCancel,
     );
+    await PublicStorage.scanMedia(file.path);
     return file;
   }
 
@@ -182,6 +183,7 @@ class FileDownloader {
         );
         await _quietDelete(videoTmp);
         await _quietDelete(audioTmp);
+        await PublicStorage.scanMedia(muxed);
         onProgress?.call(const DownloadProgress(0, 0, overall: 1));
         return File(muxed);
       } catch (e) {
@@ -193,6 +195,8 @@ class FileDownloader {
           await audioTmp.rename(sidecar.path);
           await videoTmp.rename(file.path);
         } catch (_) {}
+        await PublicStorage.scanMedia(file.path);
+        await PublicStorage.scanMedia(sidecar.path);
         onStage?.call('Audio disimpan terpisah — gabung gagal');
         return file;
       }
