@@ -768,7 +768,7 @@ class _LyricStudioScreenState extends State<LyricStudioScreen> {
     _timer?.cancel();
     _timer = Timer.periodic(const Duration(seconds: 3), (timer) async {
       try {
-        var task = await api.status(id!);
+        var task = await api.status(id);
         if (!mounted) return;
         setState(() => _fgsiTask = task);
         if (task.failed) {

@@ -140,35 +140,41 @@ class FgsiTask {
   bool get failed => status == 'failed' || status == 'cancelled';
 
   factory FgsiTask.fromJson(Map<String, dynamic> json) {
-    final rawVideo = json['video'];
+    // Respons API dibungkus envelope {"ok":true,"task":{...}}; terima keduanya.
+    final envelope = json['task'];
+    final raw = envelope is Map
+        ? envelope.cast<String, dynamic>()
+        : json;
+    final rawVideo = raw['video'];
     final video = rawVideo is Map
         ? rawVideo.cast<String, dynamic>()
         : const <String, dynamic>{};
     return FgsiTask(
-      id: (json['id'] ?? '').toString(),
-      status: (json['status'] ?? '').toString(),
-      phase: json['phase']?.toString(),
-      progress: ((json['progress'] as num?)?.toDouble() ?? 0)
+      id: (raw['id'] ?? '').toString(),
+      status: (raw['status'] ?? '').toString(),
+      phase: raw['phase']?.toString(),
+      pollUrl: raw['pollUrl']?.toString(),
+      progress: ((raw['progress'] as num?)?.toDouble() ?? 0)
           .clamp(0, 100)
           .toDouble(),
       downloadUrl:
-          (json['absoluteDownloadUrl'] ??
+          (raw['absoluteDownloadUrl'] ??
                   video['absoluteUrl'] ??
-                  json['downloadUrl'] ??
+                  raw['downloadUrl'] ??
                   video['url'])
               ?.toString(),
-      error: json['error'] is Map
-          ? (json['error'] as Map)['message']?.toString()
-          : json['error']?.toString(),
+      error: raw['error'] is Map
+          ? (raw['error'] as Map)['message']?.toString()
+          : raw['error']?.toString(),
       duration:
           (video['duration'] as num?)?.toDouble() ??
-          (json['duration'] as num?)?.toDouble(),
+          (raw['duration'] as num?)?.toDouble(),
       width:
-          (video['width'] as num?)?.toInt() ?? (json['width'] as num?)?.toInt(),
+          (video['width'] as num?)?.toInt() ?? (raw['width'] as num?)?.toInt(),
       height:
           (video['height'] as num?)?.toInt() ??
-          (json['height'] as num?)?.toInt(),
-      fps: (video['fps'] as num?)?.toInt() ?? (json['fps'] as num?)?.toInt(),
+          (raw['height'] as num?)?.toInt(),
+      fps: (video['fps'] as num?)?.toInt() ?? (raw['fps'] as num?)?.toInt(),
     );
   }
 }
