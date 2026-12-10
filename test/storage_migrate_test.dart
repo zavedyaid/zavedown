@@ -75,4 +75,76 @@ void main() {
     final missing = Directory('${tmp.path}/tidak-ada');
     expect(PublicStorage.migrateRoot(missing), isEmpty);
   });
+
+  group('migrateLegacyRoots', () {
+    Directory legacy(String name) => Directory('${tmp.path}/$name/ZaveDown');
+
+    File makeIn(Directory dir, String rel, [String body = 'x']) {
+      final f = File('${dir.path}/$rel');
+      f.parent.createSync(recursive: true);
+      f.writeAsStringSync(body);
+      return f;
+    }
+
+    test('media lama pindah ke Download/ZaveDown per jenis, folder lama hilang',
+        () {
+      final downloadRoot = Directory('${tmp.path}/Download/ZaveDown')
+        ..createSync(recursive: true);
+      final pictures = legacy('Pictures');
+      final movies = legacy('Movies');
+      final music = legacy('Music');
+      makeIn(movies, 'video/klip.mp4');
+      makeIn(pictures, 'image/foto.jpg');
+      makeIn(pictures, 'foto-lain.png');
+      makeIn(music, 'audio/lagu.mp3');
+
+      final moves = PublicStorage.migrateLegacyRoots(downloadRoot, [
+        pictures,
+        movies,
+        music,
+      ]);
+      expect(moves.length, 4);
+      expect(File('${downloadRoot.path}/video/klip.mp4').existsSync(), isTrue);
+      expect(File('${downloadRoot.path}/image/foto.jpg').existsSync(), isTrue);
+      expect(File('${downloadRoot.path}/image/foto-lain.png').existsSync(), isTrue);
+      expect(File('${downloadRoot.path}/audio/lagu.mp3').existsSync(), isTrue);
+      expect(movies.existsSync(), isFalse);
+      expect(pictures.existsSync(), isFalse);
+      expect(music.existsSync(), isFalse);
+    });
+
+    test('nama bentrok tidak menimpa file di tujuan', () {
+      final downloadRoot = Directory('${tmp.path}/Download/ZaveDown')
+        ..createSync(recursive: true);
+      makeIn(Directory('${downloadRoot.path}/video'), 'klip.mp4', 'baru');
+      final movies = legacy('Movies');
+      makeIn(movies, 'video/klip.mp4', 'lama');
+
+      final moves =
+          PublicStorage.migrateLegacyRoots(downloadRoot, [movies]);
+      expect(moves.single.to, '${downloadRoot.path}/video/klip-2.mp4');
+      expect(File('${downloadRoot.path}/video/klip.mp4').readAsStringSync(), 'baru');
+      expect(File('${downloadRoot.path}/video/klip-2.mp4').readAsStringSync(), 'lama');
+    });
+
+    test('file tersembunyi dibiarkan dan folder lama tidak dihapus', () {
+      final downloadRoot = Directory('${tmp.path}/Download/ZaveDown')
+        ..createSync(recursive: true);
+      final movies = legacy('Movies');
+      makeIn(movies, '.nomedia');
+
+      final moves = PublicStorage.migrateLegacyRoots(downloadRoot, [movies]);
+      expect(moves, isEmpty);
+      expect(File('${movies.path}/.nomedia').existsSync(), isTrue);
+    });
+
+    test('folder lama yang tidak ada dilewati', () {
+      final downloadRoot = Directory('${tmp.path}/Download/ZaveDown')
+        ..createSync(recursive: true);
+      final moves = PublicStorage.migrateLegacyRoots(downloadRoot, [
+        Directory('${tmp.path}/Movies/ZaveDown'),
+      ]);
+      expect(moves, isEmpty);
+    });
+  });
 }

@@ -245,6 +245,9 @@ jobs:
               Resolusi & fps video tetap seperti aslinya; dirender ffmpeg di server ZaveDown, hasilnya
               langsung masuk folder Download.
             - Pilih format & kualitas: video, audio, atau gambar.
+            - Semua unduhan disimpan rapi di **`Download/ZaveDown`** dengan subfolder **image / video /
+              audio / files** sesuai jenis, dan langsung muncul di **Galeri** (diindeks ke MediaStore).
+              File lama yang masih nyangkut di Pictures/Movies/Music dipindah otomatis saat app dibuka.
             - Murni scraper on-device — tanpa server, tanpa API key.
             - APK dipecah per ABI, jadi update-nya cuma ambil versi HP kamu (jauh lebih kecil dari 50 MB).
             - Update wajib: begitu versi baru ada, tombol download otomatis mati sampai app-nya di-update.

@@ -143,7 +143,6 @@ class MainActivity : FlutterActivity() {
                 when (call.method) {
                     "downloadsDir" -> downloadsDir(
                         call.argument<Boolean>("prompt") ?: false,
-                        call.argument<String>("kind"),
                         result,
                     )
                     "storageStatus" -> result.success(storageStatus())
@@ -199,16 +198,16 @@ class MainActivity : FlutterActivity() {
     }
 
     /**
-     * Returns the absolute path of the public ZaveDown folder for [kind]:
-     * image -> Pictures/ZaveDown, video -> Movies/ZaveDown, audio ->
-     * Music/ZaveDown, files (null) -> Download/ZaveDown. Pictures/Movies/Music
-     * are the folders the Gallery app scans, so downloads show up there;
-     * Download alone never appears in the Gallery.
+     * Returns the absolute path of the public ZaveDown folder:
+     * `/storage/emulated/0/Download/ZaveDown` — satu root untuk semua jenis
+     * file (subfolder `image`/`video`/`audio`/`files` dibuat oleh Dart).
+     * Unduhan tetap muncul di Galeri karena tiap file di-scan ke MediaStore
+     * lewat `scanMedia`, bukan karena foldernya Pictures/Movies.
      *
      * The app calls this again after the user comes back from Settings, so a
      * permission error is a prompt, not a dead end.
      */
-    private fun downloadsDir(prompt: Boolean, kind: String?, result: MethodChannel.Result) {
+    private fun downloadsDir(prompt: Boolean, result: MethodChannel.Result) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             if (!Environment.isExternalStorageManager()) {
                 if (prompt) openAllFilesSettings()
@@ -230,15 +229,13 @@ class MainActivity : FlutterActivity() {
             }
         }
         try {
-            // Media (image/video/audio) ke folder yang dipindai Galeri; files ke Download.
-            val base = when (kind) {
-                "image" -> Environment.DIRECTORY_PICTURES
-                "video" -> Environment.DIRECTORY_MOVIES
-                "audio" -> Environment.DIRECTORY_MUSIC
-                else -> Environment.DIRECTORY_DOWNLOADS
-            }
+            // Semua unduhan di satu root: Download/ZaveDown. Subfolder per jenis
+            // (image/video/audio/files) dibuat oleh Dart; Galeri tetap melihat
+            // file-nya karena scanMedia mengindeks ke MediaStore.
             val dir = File(
-                Environment.getExternalStoragePublicDirectory(base),
+                Environment.getExternalStoragePublicDirectory(
+                    Environment.DIRECTORY_DOWNLOADS,
+                ),
                 "ZaveDown",
             )
             if (!dir.exists() && !dir.mkdirs()) {

@@ -125,17 +125,13 @@ class PublicStorage {
   /// memakai prompt hanya sekali (supaya tidak menusuk tiap file); tombol di
   /// Pengaturan selalu prompt.
   ///
-  /// [kind] = nama subfolder jenis file (`image`/`video`/`audio`/`files`);
-  /// native memilih folder publik sesuai jenis — image ke Pictures, video ke
-  /// Movies, audio ke Music (folder yang dipindai Galeri), files ke Download.
-  static Future<Directory?> downloadsDir({
-    bool prompt = false,
-    String? kind,
-  }) async {
+  /// Semua jenis file memakai satu root yang sama: `Download/ZaveDown`.
+  /// Subfolder per jenis diurus [saveDir]; Galeri tetap melihat file-nya
+  /// karena tiap file di-scan ke MediaStore lewat [scanMedia].
+  static Future<Directory?> downloadsDir({bool prompt = false}) async {
     try {
       final path = await _channel.invokeMethod<String>('downloadsDir', {
         'prompt': prompt,
-        if (kind != null) 'kind': kind,
       });
       if (path == null || path.isEmpty) return null;
       final dir = Directory(path);
@@ -159,17 +155,85 @@ class PublicStorage {
     return _privateRoot();
   }
 
-  /// Folder akhir untuk satu jenis file: `Pictures/ZaveDown/image`,
-  /// `Movies/ZaveDown/video`, `Music/ZaveDown/audio`, atau
-  /// `Download/ZaveDown/files` — media ditaruh di folder yang dipindai
-  /// Galeri, bukan di Download. Folder dibuat kalau belum ada.
+  /// Folder akhir untuk satu jenis file, selalu di bawah root yang sama:
+  /// `Download/ZaveDown/image`, `Download/ZaveDown/video`,
+  /// `Download/ZaveDown/audio`, atau `Download/ZaveDown/files`. Folder dibuat
+  /// kalau belum ada.
   static Future<Directory> saveDir(SaveKind kind, {bool prompt = false}) async {
-    final root =
-        await downloadsDir(prompt: prompt, kind: kind.folder) ??
-        await _privateRoot();
+    final root = await downloadsDir(prompt: prompt) ?? await _privateRoot();
     final dir = Directory('${root.path}/${kind.folder}');
     if (!await dir.exists()) await dir.create(recursive: true);
     return dir;
+  }
+
+  /// Folder lama per jenis media (`Pictures/ZaveDown`, `Movies/ZaveDown`,
+  /// `Music/ZaveDown`) yang dulu dipakai sebelum semua unduhan disatukan di
+  /// `Download/ZaveDown`. Dipakai [migrateLegacyRoots] supaya file lama ikut
+  /// pindah dan tidak ada lagi unduhan ZaveDown di folder Movies/Pictures.
+  static List<Directory> legacyMediaRoots(Directory downloadRoot) {
+    final base = downloadRoot.parent.path;
+    return [
+      for (final name in const ['Pictures', 'Movies', 'Music'])
+        Directory('$base/$name/ZaveDown'),
+    ];
+  }
+
+  /// Pindahkan semua file di folder media lama ke [downloadRoot] sesuai jenis
+  /// (`image`/`video`/`audio`/`files`), lalu buang folder lama yang jadi
+  /// kosong. Nama bentrok diberi akhiran `-2`, `-3`, … File tersembunyi
+  /// dibiarkan. Tanpa pembacaan Flutter/Android, jadi bisa diuji unit.
+  static List<LegacyMove> migrateLegacyRoots(
+    Directory downloadRoot,
+    Iterable<Directory> legacy,
+  ) {
+    final moves = <LegacyMove>[];
+    for (final root in legacy) {
+      List<FileSystemEntity> entries;
+      try {
+        if (!root.existsSync()) continue;
+        entries = root.listSync(recursive: true);
+      } catch (_) {
+        continue;
+      }
+      for (final e in entries) {
+        if (e is! File) continue;
+        final name = e.uri.pathSegments.last;
+        if (name.startsWith('.')) continue;
+        final dest = Directory('${downloadRoot.path}/${SaveKind.ofPath(name).folder}');
+        final move = _place(e, dest);
+        if (move != null) moves.add(move);
+      }
+      try {
+        for (final sub in root.listSync().whereType<Directory>()) {
+          if (sub.listSync().isEmpty) sub.deleteSync();
+        }
+        if (root.listSync().isEmpty) root.deleteSync();
+      } catch (_) {
+        // Folder lama yang tidak bisa dihapus bukan masalah: file sudah pindah.
+      }
+    }
+    return moves;
+  }
+
+  /// Pindahkan satu file ke [dir] dengan nama unik. `null` kalau gagal.
+  static LegacyMove? _place(File file, Directory dir) {
+    final name = file.uri.pathSegments.last;
+    final dot = name.lastIndexOf('.');
+    final stem = dot > 0 ? name.substring(0, dot) : name;
+    final ext = dot > 0 ? name.substring(dot) : '';
+    try {
+      if (!dir.existsSync()) dir.createSync(recursive: true);
+      var target = '${dir.path}/$name';
+      var n = 1;
+      while (File(target).existsSync()) {
+        n++;
+        target = '${dir.path}/$stem-$n$ext';
+      }
+      final moved = file.renameSync(target);
+      return LegacyMove(from: file.path, to: moved.path);
+    } catch (_) {
+      return null;
+    }
   }
 
   /// Cadangan folder privat app (`Android/data/.../files/ZaveDown`).
@@ -203,22 +267,8 @@ class PublicStorage {
       if (name.startsWith('.')) continue;
       final kind = SaveKind.ofPath(name);
       final dir = Directory('${root.path}/${kind.folder}');
-      try {
-        if (!dir.existsSync()) dir.createSync(recursive: true);
-        var target = '${dir.path}/$name';
-        var n = 1;
-        final dot = name.lastIndexOf('.');
-        final stem = dot > 0 ? name.substring(0, dot) : name;
-        final ext = dot > 0 ? name.substring(dot) : '';
-        while (File(target).existsSync()) {
-          n++;
-          target = '${dir.path}/$stem-$n$ext';
-        }
-        final moved = e.renameSync(target);
-        moves.add(LegacyMove(from: e.path, to: moved.path));
-      } catch (_) {
-        // Satu file yang gagal tidak menghentikan sisanya.
-      }
+      final move = _place(e, dir);
+      if (move != null) moves.add(move);
     }
     return moves;
   }

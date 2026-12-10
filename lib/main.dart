@@ -26,12 +26,24 @@ void main() async {
 Future<void> _migrateLegacyFiles(HistoryStore history) async {
   try {
     final root = await PublicStorage.saveRoot();
-    final moves = PublicStorage.migrateRoot(root);
+    final moves = <LegacyMove>[...PublicStorage.migrateRoot(root)];
+    // Versi lama sempat menaruh media di Pictures/Movies/Music; sekarang semua
+    // unduhan tinggal di Download/ZaveDown, jadi file lama dipindahkan balik.
+    if (PublicStorage.granted) {
+      moves.addAll(PublicStorage.migrateLegacyRoots(
+        root,
+        PublicStorage.legacyMediaRoots(root),
+      ));
+    }
     if (moves.isEmpty) return;
     final byFrom = {for (final m in moves) m.from: m.to};
     for (final r in List<HistoryRecord>.from(history.records)) {
       final to = byFrom[r.path];
       if (to != null) await history.relocate(r.path, to);
+    }
+    // Indeks ulang lokasi baru supaya Galeri tidak menunjuk path lama.
+    for (final m in moves) {
+      await PublicStorage.scanMedia(m.to);
     }
   } catch (_) {
     // Migrasi gagal: biarkan, jangan sampai menghalangi app dibuka.
