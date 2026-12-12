@@ -11,6 +11,7 @@ enum PlatformKind {
   spotify,
   soundcloud,
   threads,
+  mediafire,
   generic,
 }
 
@@ -53,6 +54,7 @@ const _hostMap = <String, PlatformKind>{
   'soundcloud.com': PlatformKind.soundcloud,
   'threads.net': PlatformKind.threads,
   'threads.com': PlatformKind.threads,
+  'mediafire.com': PlatformKind.mediafire,
 };
 
 String? _host(String url) {
@@ -101,6 +103,8 @@ String platformLabel(PlatformKind kind) {
       return 'soundcloud';
     case PlatformKind.threads:
       return 'threads';
+    case PlatformKind.mediafire:
+      return 'mediafire';
     case PlatformKind.generic:
       return 'link';
   }

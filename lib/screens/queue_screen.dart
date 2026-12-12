@@ -260,7 +260,9 @@ class _QueueScreenState extends State<QueueScreen> {
         ? Icons.music_note
         : task.option.isImage
             ? Icons.image_outlined
-            : Icons.videocam_outlined;
+            : task.option.isFile
+                ? Icons.insert_drive_file_outlined
+                : Icons.videocam_outlined;
 
     final at = task.scheduledAt;
     final countdown = at == null ? '' : _countdown(at);

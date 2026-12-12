@@ -1,0 +1,3 @@
+.spool/
+node_modules/
+*.log

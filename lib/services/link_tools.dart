@@ -27,6 +27,7 @@ const _hosts = <String, String>{
   'terabox.com': 'TeraBox',
   '1024tera.com': 'TeraBox',
   'terabox.app': 'TeraBox',
+  'mediafire.com': 'MediaFire',
   'reddit.com': 'Reddit',
   'redd.it': 'Reddit',
   'dailymotion.com': 'Dailymotion',

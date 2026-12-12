@@ -29,6 +29,31 @@ class DirectMediaProvider implements DownloadProvider {
     'png': 'PNG',
     'webp': 'WEBP',
     'gif': 'GIF',
+    // File biasa (bukan media): arsip, dokumen, installer, subtitle.
+    'zip': 'ZIP',
+    'rar': 'RAR',
+    '7z': '7Z',
+    'tar': 'TAR',
+    'gz': 'GZ',
+    'apk': 'APK',
+    'xapk': 'XAPK',
+    'pdf': 'PDF',
+    'epub': 'EPUB',
+    'doc': 'DOC',
+    'docx': 'DOCX',
+    'xls': 'XLS',
+    'xlsx': 'XLSX',
+    'ppt': 'PPT',
+    'pptx': 'PPTX',
+    'txt': 'TXT',
+    'csv': 'CSV',
+    'json': 'JSON',
+    'xml': 'XML',
+    'srt': 'SRT',
+    'exe': 'EXE',
+    'iso': 'ISO',
+    'bin': 'BIN',
+    'torrent': 'TORRENT',
   };
 
   @override
@@ -54,19 +79,23 @@ class DirectMediaProvider implements DownloadProvider {
       }
     }
     if (ext == null || !_exts.containsKey(ext)) {
-      throw ResolveError('bukan link media langsung (.mp4/.mp3/.jpg/…) — '
+      throw ResolveError('bukan link media/file langsung (.mp4/.mp3/.jpg/.zip/…) — '
           'tempel link postingan platform, bukan halaman web biasa');
     }
 
     final format = _exts[ext]!;
     final audio = const {'M4A', 'MP3', 'AAC', 'OGG', 'WAV'}.contains(format);
     final image = const {'JPG', 'PNG', 'WEBP', 'GIF'}.contains(format);
+    final video =
+        const {'MP4', 'MOV', 'WEBM', 'MKV'}.contains(format);
     final name = Uri.decodeComponent(uri.pathSegments.isEmpty
         ? 'media.$ext'
         : uri.pathSegments.last);
 
     return MediaResult(
-      platform: audio ? 'audio' : (image ? 'foto' : 'video'),
+      platform: audio
+          ? 'audio'
+          : (image ? 'foto' : (video ? 'video' : 'file')),
       title: name,
       sourceUrl: url,
       thumbnail: image ? url : null,
@@ -77,9 +106,13 @@ class DirectMediaProvider implements DownloadProvider {
               ? 'Audio · $format'
               : image
                   ? 'Foto · $format'
-                  : 'Video · $format',
+                  : video
+                      ? 'Video · $format'
+                      : 'File · $format',
           url: url,
-          quality: audio ? 'mp3' : (image ? 'image' : 'hd'),
+          quality: audio
+              ? 'mp3'
+              : (image ? 'image' : (video ? 'hd' : 'file')),
           format: format,
         ),
       ],

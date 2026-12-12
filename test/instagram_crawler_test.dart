@@ -33,6 +33,28 @@ const _photoPage = '''
 </body></html>
 ''';
 
+/// Halaman carousel: 2 slide, tiap slide punya banyak kandidat resolusi untuk
+/// media yang SAMA, plus satu blok duplikat di akhir (seperti halaman asli).
+const _carouselPage = '''
+<html><head>
+<meta property="og:title" content="User on Instagram: &quot;dua foto&quot;" />
+<meta property="og:image" content="https://cdn.example/cover.jpg" />
+</head><body>
+<script>window.__data = {"taken_at":1796322577,"like_count":5,"comment_count":0,
+"caption":{"pk":"1","text":"dua foto"},
+"carousel_media":[
+ {"image_versions2":{"candidates":[
+  {"url":"https:\\/\\/cdn.example\\/111_a.jpg?stp=dst-jpg_e35_tt6"},
+  {"url":"https:\\/\\/cdn.example\\/111_a.jpg?stp=dst-jpg_e35_p1080x1080_tt6"},
+  {"url":"https:\\/\\/cdn.example\\/111_a.jpg?stp=c0.240.1440.1440a_dst-jpg_e35_s640x640_tt6"}]}},
+ {"image_versions2":{"candidates":[
+  {"url":"https:\\/\\/cdn.example\\/222_b.jpg?stp=dst-jpg_e35_tt6"},
+  {"url":"https:\\/\\/cdn.example\\/222_b.jpg?stp=dst-jpg_e35_p720x720_tt6"}]}}
+],
+"image_versions2":{"candidates":[{"url":"https:\\/\\/cdn.example\\/111_a.jpg?stp=dst-jpg_e35_s640x640_tt6"}]}}</script>
+</body></html>
+''';
+
 void main() {
   test('parseCrawler membaca video, caption, dan statistik', () {
     final media = InstagramProvider.parseCrawler(
@@ -49,15 +71,32 @@ void main() {
     expect(media.thumbnail, 'https://cdn.example/cover.jpg');
   });
 
-  test('parseCrawler membaca post foto sebagai slide', () {
+  test('parseCrawler memilih resolusi terbesar, bukan tiap kandidat', () {
     final media = InstagramProvider.parseCrawler(
         _photoPage, 'https://www.instagram.com/p/xyz/');
     expect(media, isNotNull);
     expect(media!.title, 'Foto lucu');
     expect(media.author, 'user.name');
-    expect(media.downloads.length, 2);
+    // big.jpg dan small.jpg adalah media yang sama di dua resolusi.
+    expect(media.downloads.length, 1);
     expect(media.downloads.first.url, 'https://cdn.example/big.jpg');
     expect(media.downloads.first.isImage, isTrue);
+    expect(media.slides.length, 1);
+  });
+
+  test('parseCrawler: carousel 2 slide jadi 2 media, bukan semua resolusi', () {
+    final media = InstagramProvider.parseCrawler(
+        _carouselPage, 'https://www.instagram.com/p/xyz/');
+    expect(media, isNotNull);
+    expect(media!.downloads.length, 2);
+    expect(media.downloads[0].label, 'Foto 1');
+    expect(media.downloads[1].label, 'Foto 2');
+    // Versi asli (tanpa stp crop/pad) yang diambil.
+    expect(media.downloads[0].url,
+        'https://cdn.example/111_a.jpg?stp=dst-jpg_e35_tt6');
+    expect(media.downloads[1].url,
+        'https://cdn.example/222_b.jpg?stp=dst-jpg_e35_tt6');
+    // Blok duplikat di akhir halaman tidak menambah slide.
     expect(media.slides.length, 2);
   });
 

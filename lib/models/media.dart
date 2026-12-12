@@ -45,7 +45,15 @@ class DownloadOption {
 
   bool get isAudio => ext == 'mp3' || ext == 'm4a';
   bool get isImage => ext == 'jpg' || ext == 'jpeg' || ext == 'png' || ext == 'webp';
-  bool get isVideo => !isAudio && !isImage;
+
+  /// Ekstensi video yang benar-benar bisa diputar/di-preview. File lain
+  /// (zip/apk/pdf dari MediaFire atau link file langsung) bukan video walau
+  /// bukan audio/gambar.
+  static const _videoExts = {
+    'mp4', 'm4v', 'mov', 'webm', 'mkv', 'ts', '3gp', 'avi', 'flv', 'wmv',
+  };
+  bool get isVideo => _videoExts.contains(ext);
+  bool get isFile => !isAudio && !isImage && !isVideo;
 }
 
 /// Engagement counters shown on the result card.

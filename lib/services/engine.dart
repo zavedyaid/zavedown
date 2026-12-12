@@ -6,6 +6,7 @@ import 'providers/facebook.dart';
 import 'providers/fxtwitter.dart';
 import 'providers/instagram.dart';
 import 'providers/invidious.dart';
+import 'providers/mediafire.dart';
 import 'providers/pinterest.dart';
 import 'providers/provider.dart';
 import 'providers/reddit.dart';
@@ -48,6 +49,7 @@ class DownloadEngine {
           SnaptikProvider(),
           SsstikProvider(),
           TeraboxProvider(cookie: teraboxCookie),
+          MediaFireProvider(),
           DirectMediaProvider(),
         ];
 

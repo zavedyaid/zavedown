@@ -162,63 +162,41 @@ class InstagramProvider implements DownloadProvider {
 
     String? first(String source, RegExp re) => re.firstMatch(source)?.group(1);
 
-    var videos = <String>[];
-    final rawVideos = first(
-        scope, RegExp(r'"video_versions"\s*:\s*(\[[\s\S]*?\])\s*,\s*"'));
-    if (rawVideos != null) {
-      try {
-        final arr = jsonDecode(rawVideos) as List;
-        videos = arr
-            .whereType<Map>()
-            .map((v) => _decode(v['url']?.toString() ?? ''))
-            .whereType<String>()
-            .where((u) => u.startsWith('http'))
-            .toList();
-      } catch (_) {}
-    }
-    if (videos.isEmpty) {
-      final one = first(scope, RegExp(r'"url"\s*:\s*"(https:[^"]+\.mp4[^"]*)"'));
-      final u = one == null ? null : _decode(one);
-      if (u != null && u.startsWith('http')) videos = [u];
-    }
-
-    var images = <String>[];
-    final rawImages = first(
-        scope,
-        RegExp(r'"image_versions2"\s*:\s*\{\s*"candidates"\s*:\s*(\[[\s\S]*?\])'));
-    if (rawImages != null) {
-      try {
-        final arr = jsonDecode(rawImages) as List;
-        images = arr
-            .whereType<Map>()
-            .map((c) => _decode(c['url']?.toString() ?? ''))
-            .whereType<String>()
-            .where((u) => u.startsWith('http'))
-            .toList();
-      } catch (_) {}
-    }
+    final items = _collectMedia(scope);
+    final videos = items.where((i) => i.kind == 'video').toList();
+    final images = items.where((i) => i.kind == 'image').toList();
     final ogImage = _unescape(_meta(html, 'og:image'));
-    if (images.isEmpty && ogImage != null && ogImage.isNotEmpty) images = [ogImage];
 
     final downloads = <DownloadOption>[];
-    if (videos.isNotEmpty) {
+    for (var i = 0; i < videos.length; i++) {
       downloads.add(DownloadOption(
-        label: 'Video · MP4',
-        url: videos.first,
+        label: videos.length > 1 ? 'Video ${i + 1} · MP4' : 'Video · MP4',
+        url: videos[i].url,
         quality: 'hd',
         format: 'MP4',
       ));
-    } else {
-      for (var i = 0; i < images.length; i++) {
-        downloads.add(DownloadOption(
-          label: images.length > 1 ? 'Foto ${i + 1}' : 'Foto',
-          url: images[i],
-          quality: 'image',
-          format: images[i].contains('.png') ? 'PNG' : 'JPG',
-        ));
-      }
+    }
+    for (var i = 0; i < images.length; i++) {
+      downloads.add(DownloadOption(
+        label: images.length > 1 ? 'Foto ${i + 1}' : 'Foto',
+        url: images[i].url,
+        quality: 'image',
+        format: images[i].url.contains('.png') ? 'PNG' : 'JPG',
+      ));
+    }
+    if (downloads.isEmpty && ogImage != null && ogImage.isNotEmpty) {
+      downloads.add(DownloadOption(
+        label: 'Foto',
+        url: ogImage,
+        quality: 'image',
+        format: 'JPG',
+      ));
     }
     if (downloads.isEmpty) return null;
+    final slides = images.map((i) => i.url).toList();
+    if (slides.isEmpty && videos.isEmpty && ogImage != null && ogImage.isNotEmpty) {
+      slides.add(ogImage);
+    }
 
     final captionRaw = _valueNear(
         html,
@@ -255,8 +233,8 @@ class InstagramProvider implements DownloadProvider {
       author: author,
       authorHandle: author == null ? null : '@$author',
       authorAvatar: avatar,
-      thumbnail: ogImage ?? (images.isEmpty ? null : images.first),
-      slides: videos.isEmpty ? images : const [],
+      thumbnail: ogImage ?? (images.isEmpty ? null : images.first.url),
+      slides: slides,
       duration: duration?.round(),
       stats: (likes == null && comments == null)
           ? null
@@ -265,6 +243,145 @@ class InstagramProvider implements DownloadProvider {
       downloads: downloads,
       provider: 'instagram',
     );
+  }
+
+  /// Potongan JSON seimbang (array/objek) mulai dari [from]; paham string.
+  static String? _balanced(String s, int from, String open, String close) {
+    final start = s.indexOf(open, from);
+    if (start < 0) return null;
+    var depth = 0;
+    var inString = false;
+    var escaped = false;
+    for (var i = start; i < s.length; i++) {
+      final c = s[i];
+      if (inString) {
+        if (escaped) {
+          escaped = false;
+        } else if (c == r'\') {
+          escaped = true;
+        } else if (c == '"') {
+          inString = false;
+        }
+        continue;
+      }
+      if (c == '"') {
+        inString = true;
+      } else if (c == open) {
+        depth++;
+      } else if (c == close) {
+        depth--;
+        if (depth == 0) return s.substring(start, i + 1);
+      }
+    }
+    return null;
+  }
+
+  /// Identitas media dari URL CDN: nama file tanpa ekstensi (media id ada di situ).
+  static String _identity(String url) {
+    final uri = Uri.tryParse(url);
+    final name = uri == null || uri.pathSegments.isEmpty
+        ? url.split('?').first
+        : uri.pathSegments.last;
+    final dot = name.lastIndexOf('.');
+    return dot > 0 ? name.substring(0, dot) : name;
+  }
+
+  /// Skor kandidat foto: versi asli menang atas padded/crop, lalu yang terbesar.
+  static double _score(Map c) {
+    final url = c['url']?.toString() ?? '';
+    final stp = RegExp(r'[?&]stp=([^&]+)').firstMatch(url)?.group(1) ?? '';
+    final size = RegExp(r'_s(\d+)x\d+').firstMatch(stp)?.group(1) ??
+        RegExp(r'_p(\d+)x\d+').firstMatch(stp)?.group(1);
+    var score = size == null ? 100000.0 : double.parse(size);
+    if (RegExp(r'^c[\d.]+a_').hasMatch(stp)) score *= 0.5;
+    if (RegExp(r'_p\d+x\d+').hasMatch(stp)) score *= 0.8;
+    final w = num.tryParse(c['width']?.toString() ?? '') ?? 0;
+    final h = num.tryParse(c['height']?.toString() ?? '') ?? 0;
+    if (w * h > 0) score += (w * h).clamp(0, 1e9) / 1e9;
+    return score;
+  }
+
+  static List<Map> _parseArray(String raw) {
+    try {
+      final arr = jsonDecode(raw);
+      return arr is List ? arr.whereType<Map>().toList() : const [];
+    } catch (_) {
+      return RegExp(r'"url"\s*:\s*"((?:[^"\\]|\\.)*)"')
+          .allMatches(raw)
+          .map((m) => <String, dynamic>{'url': _decode(m.group(1)!) ?? ''})
+          .toList();
+    }
+  }
+
+  static String? _bestImage(String block) {
+    final at = block.indexOf('"image_versions2"');
+    if (at < 0) return null;
+    final raw = _balanced(block, at, '[', ']');
+    if (raw == null) return null;
+    final list = _parseArray(raw)
+        .where((c) => c['url'] is String && (c['url'] as String).isNotEmpty)
+        .toList();
+    if (list.isEmpty) return null;
+    list.sort((a, b) => _score(b).compareTo(_score(a)));
+    return _decode(list.first['url'].toString());
+  }
+
+  static String? _bestVideo(String block) {
+    final at = block.indexOf('"video_versions"');
+    if (at < 0) return null;
+    final raw = _balanced(block, at, '[', ']');
+    if (raw == null) return null;
+    final list = _parseArray(raw).where((v) => v['url'] is String).toList();
+    if (list.isEmpty) return null;
+    list.sort((a, b) =>
+        (num.tryParse(b['width']?.toString() ?? '') ?? 0)
+            .compareTo(num.tryParse(a['width']?.toString() ?? '') ?? 0));
+    return _decode(list.first['url'].toString());
+  }
+
+  /// Semua media post utama, urut seperti di post, satu entri per media.
+  /// Carousel punya satu blok media per slide; tiap slide juga membawa banyak
+  /// kandidat resolusi untuk media yang SAMA, jadi di-dedupe per identitas.
+  static List<_IgItem> _collectMedia(String scope) {
+    final out = <_IgItem>[];
+    final seen = <String>{};
+    void push(String kind, String? url) {
+      if (url == null || !url.startsWith('http')) return;
+      if (!seen.add(_identity(url))) return;
+      out.add(_IgItem(kind, url));
+    }
+
+    final carouselAt = scope.indexOf('"carousel_media"');
+    if (carouselAt >= 0) {
+      final arr = _balanced(scope, carouselAt, '[', ']');
+      if (arr != null) {
+        var cursor = 0;
+        while (true) {
+          final item = _balanced(arr, cursor, '{', '}');
+          if (item == null) break;
+          cursor = arr.indexOf(item, cursor) + item.length;
+          final video = _bestVideo(item);
+          if (video != null) {
+            push('video', video);
+          } else {
+            push('image', _bestImage(item));
+          }
+        }
+      }
+      if (out.isNotEmpty) return out;
+    }
+
+    final video = _bestVideo(scope);
+    if (video != null) {
+      push('video', video);
+      return out;
+    }
+    for (var at = scope.indexOf('"image_versions2"');
+        at >= 0;
+        at = scope.indexOf('"image_versions2"', at + 1)) {
+      push('image', _bestImage(scope.substring(at)));
+    }
+    return out;
   }
 
   /// Jalur lama: halaman embed (kadang masih jalan di HP/IP tertentu) dan
@@ -302,7 +419,10 @@ class InstagramProvider implements DownloadProvider {
     final images = <String>[];
     for (final match in RegExp(r'"display_url":"((?:[^"\\]|\\.)*)"').allMatches(html)) {
       final u = _decode(match.group(1)!);
-      if (u != null && u.startsWith('http') && !images.contains(u)) images.add(u);
+      if (u == null || !u.startsWith('http')) continue;
+      // Halaman embed bisa menyebut media yang sama di beberapa ukuran.
+      if (images.any((e) => _identity(e) == _identity(u))) continue;
+      images.add(u);
     }
     final ogImage = _meta(html, 'og:image');
     if (images.isEmpty && ogImage != null && ogImage.isNotEmpty) images.add(ogImage);
@@ -500,6 +620,13 @@ class InstagramProvider implements DownloadProvider {
         .replaceAll('&lt;', '<')
         .replaceAll('&gt;', '>');
   }
+}
+
+/// Satu media post Instagram yang sudah dibersihkan: `video` atau `image`.
+class _IgItem {
+  const _IgItem(this.kind, this.url);
+  final String kind;
+  final String url;
 }
 
 /// Account-level facts the Instagram embed exposes, shared by the resolver and

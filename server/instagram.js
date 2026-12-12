@@ -96,13 +96,145 @@ function shortcodeOf(url) {
   return m ? m[1] : null;
 }
 
+/** Potongan JSON seimbang (array/objek) mulai dari `from`; aman untuk string. */
+function balancedSlice(s, from, open, close) {
+  const start = s.indexOf(open, from);
+  if (start < 0) return null;
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let i = start; i < s.length; i++) {
+    const c = s[i];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (c === '\\') escaped = true;
+      else if (c === '"') inString = false;
+      continue;
+    }
+    if (c === '"') inString = true;
+    else if (c === open) depth++;
+    else if (c === close) {
+      depth--;
+      if (depth === 0) return s.slice(start, i + 1);
+    }
+  }
+  return null;
+}
+
+/** Identitas media dari URL CDN: nama file tanpa ekstensi (media id ada di situ). */
+function mediaIdentity(url) {
+  try {
+    const name = new URL(url).pathname.split('/').pop() || '';
+    return name.replace(/\.[a-z0-9]+$/i, '') || name;
+  } catch {
+    return String(url).split('?')[0];
+  }
+}
+
+/**
+ * Skor kandidat `image_versions2`: Instagram menaruh ukuran di `stp`
+ * (`dst-jpg_e35_tt6` = asli, `_p1080x1080_` = padded, `c…a_…_s640x640_` = crop),
+ * jadi versi asli menang, lalu yang paling besar.
+ */
+function candidateScore(c) {
+  const url = String(c.url || '');
+  const stp = (/[?&]stp=([^&]+)/.exec(url) || [])[1] || '';
+  const size = /_s(\d+)x\d+/.exec(stp) || /_p(\d+)x\d+/.exec(stp);
+  let score = size ? Number(size[1]) : 100000;
+  if (/^c[\d.]+a_/.test(stp)) score *= 0.5;
+  if (/_p\d+x\d+/.test(stp)) score *= 0.8;
+  const area = (Number(c.width) || 0) * (Number(c.height) || 0);
+  if (area > 0) score += Math.min(area, 1e9) / 1e9;
+  return score;
+}
+
+function parseArray(raw) {
+  try {
+    const arr = JSON.parse(raw);
+    return Array.isArray(arr) ? arr : [];
+  } catch {
+    // Halaman kadang memotong array; ambil URL-nya langsung.
+    return [...raw.matchAll(/"url"\s*:\s*"((?:[^"\\]|\\.)*)"/g)].map((m) => ({
+      url: unescapeJson(m[1]),
+    }));
+  }
+}
+
+/** Kandidat foto terbaik dari satu blok (`item` atau seluruh scope). */
+function bestImage(block) {
+  const at = block.indexOf('"image_versions2"');
+  if (at < 0) return null;
+  const raw = balancedSlice(block, at, '[', ']');
+  if (!raw) return null;
+  const list = parseArray(raw).filter((c) => c && typeof c.url === 'string');
+  if (list.length === 0) return null;
+  list.sort((a, b) => candidateScore(b) - candidateScore(a));
+  return list[0].url.replace(/\\\//g, '/');
+}
+
+/** Video terbesar dari satu blok. */
+function bestVideo(block) {
+  const at = block.indexOf('"video_versions"');
+  if (at < 0) return null;
+  const raw = balancedSlice(block, at, '[', ']');
+  if (!raw) return null;
+  const list = parseArray(raw).filter((v) => v && typeof v.url === 'string');
+  if (list.length === 0) return null;
+  list.sort((a, b) => (Number(b.width) || 0) - (Number(a.width) || 0));
+  return list[0].url.replace(/\\\//g, '/');
+}
+
+/**
+ * Semua media post utama, urut seperti di post, satu entri per media:
+ * video kalau slide-nya video, foto resolusi terbaik kalau gambar.
+ */
+function collectMedia(scope) {
+  const out = [];
+  const seen = new Set();
+  const push = (kind, url) => {
+    if (!url || !/^https?:/i.test(url)) return;
+    const id = mediaIdentity(url);
+    if (seen.has(id)) return;
+    seen.add(id);
+    out.push({ kind, url });
+  };
+
+  // Carousel: satu objek per slide, urutannya sama dengan urutan di post.
+  const carouselAt = scope.indexOf('"carousel_media"');
+  if (carouselAt >= 0) {
+    const arr = balancedSlice(scope, carouselAt, '[', ']');
+    if (arr) {
+      let cursor = 0;
+      for (;;) {
+        const item = balancedSlice(arr, cursor, '{', '}');
+        if (!item) break;
+        cursor = arr.indexOf(item, cursor) + item.length;
+        const video = bestVideo(item);
+        if (video) push('video', video);
+        else push('image', bestImage(item));
+      }
+    }
+    if (out.length > 0) return out;
+  }
+
+  const video = bestVideo(scope);
+  if (video) {
+    push('video', video);
+    return out;
+  }
+  // Post foto biasa: semua blok image_versions2, dedupe per media.
+  for (let at = scope.indexOf('"image_versions2"'); at >= 0; at = scope.indexOf('"image_versions2"', at + 1)) {
+    push('image', bestImage(scope.slice(at)));
+  }
+  return out;
+}
+
 /**
  * Pure: HTML post Instagram (versi crawler) -> media yang bisa diunduh.
  * Diekspor supaya bisa dites dari halaman contoh tanpa jaringan.
  */
 function parseInstagram(html) {
   const downloads = [];
-  const slides = [];
 
   // Halaman berisi postingan "suggested" juga; caption/like milik post utama
   // ada di sekitar `taken_at`-nya. Batasi pembacaan ke jendela itu supaya
@@ -112,92 +244,44 @@ function parseInstagram(html) {
     ? html.slice(Math.max(0, anchor - 2_000), anchor + 60_000)
     : html;
 
-  // --- video ---------------------------------------------------------------
-  let videos = [];
-  const rawVideos = firstMatch(scope, /"video_versions"\s*:\s*(\[[\s\S]*?\])\s*,\s*"/);
-  if (rawVideos) {
-    try {
-      const arr = JSON.parse(rawVideos);
-      if (Array.isArray(arr)) {
-        videos = arr
-          .filter((v) => v && typeof v.url === 'string')
-          .sort((a, b) => (Number(b.width) || 0) - (Number(a.width) || 0));
-      }
-    } catch {
-      // Halaman kadang memotong array; ambil URL .mp4 langsung di bawah.
-    }
-  }
-  if (videos.length === 0) {
-    const m = firstMatch(
-      html,
-      /"url"\s*:\s*"(https:\\?\/\\?\/[^"]+?\.mp4[^"]*)"/,
-    );
-    if (m) {
-      videos = [{ url: m.replace(/\\\//g, '/') }];
-    }
-  }
-  if (videos.length > 0) {
-    const url = videos[0].url.replace(/\\\//g, '/');
+  // --- media (video + foto, sadar-carousel) --------------------------------
+  // Satu post carousel punya satu `image_versions2` per slide, dan tiap slide
+  // membawa belasan kandidat resolusi (media sama, `stp` beda). Parser lama
+  // cuma mengambil blok pertama, jadi 2 foto tampil sebagai 14 unduhan. Sekarang
+  // semua blok dibaca, resolusi terbaik dipilih per media, lalu di-dedupe.
+  const items = collectMedia(scope);
+  const videos = items.filter((i) => i.kind === 'video');
+  const images = items.filter((i) => i.kind === 'image');
+
+  videos.forEach((v, i) => {
     downloads.push({
-      label: 'Video · MP4',
-      url,
+      label: videos.length > 1 ? `Video ${i + 1} · MP4` : 'Video · MP4',
+      url: v.url,
       quality: 'hd',
       format: 'MP4',
     });
-  }
-
-  // --- foto / slide --------------------------------------------------------
-  let candidates = [];
-  const rawImages = firstMatch(
-    scope,
-    /"image_versions2"\s*:\s*\{\s*"candidates"\s*:\s*(\[[\s\S]*?\])/,
-  );
-  if (rawImages) {
-    try {
-      const arr = JSON.parse(rawImages);
-      if (Array.isArray(arr)) {
-        candidates = arr
-          .filter((c) => c && typeof c.url === 'string')
-          .sort((a, b) => (Number(b.width) || 0) - (Number(a.width) || 0));
-      }
-    } catch {}
-  }
-  if (candidates.length === 0) {
-    const m = firstMatch(
-      html,
-      /"display_uri"\s*:\s*"(https:\\?\/\\?\/[^"]+)"/,
-    );
-    if (m) candidates = [{ url: m.replace(/\\\//g, '/') }];
-  }
-  for (const c of candidates) {
-    const url = c.url.replace(/\\\//g, '/');
-    if (!url.startsWith('http') || slides.includes(url)) continue;
-    slides.push(url);
-  }
-  const ogImage = meta(html, 'og:image');
-  if (slides.length === 0 && ogImage) slides.push(ogImage);
-
-  if (videos.length === 0) {
-    candidates.forEach((c, i) => {
-      const url = c.url.replace(/\\\//g, '/');
-      if (!url.startsWith('http')) return;
-      downloads.push({
-        label: candidates.length > 1 ? `Foto ${i + 1}` : 'Foto',
-        url,
-        quality: 'image',
-        format: /\.png(\?|$)/i.test(url) ? 'PNG' : 'JPG',
-      });
+  });
+  images.forEach((img, i) => {
+    downloads.push({
+      label: images.length > 1 ? `Foto ${i + 1}` : 'Foto',
+      url: img.url,
+      quality: 'image',
+      format: /\.png(\?|$)/i.test(img.url) ? 'PNG' : 'JPG',
     });
-    // Kalau candidates kosong tapi og:image ada, tetap beri satu foto.
-    if (downloads.length === 0 && ogImage) {
-      downloads.push({
-        label: 'Foto',
-        url: ogImage,
-        quality: 'image',
-        format: 'JPG',
-      });
-    }
+  });
+
+  const ogImage = meta(html, 'og:image');
+  // Kalau tidak ada media sama sekali tapi og:image ada, tetap beri satu foto.
+  if (downloads.length === 0 && ogImage) {
+    downloads.push({
+      label: 'Foto',
+      url: ogImage,
+      quality: 'image',
+      format: 'JPG',
+    });
   }
+  const slides = images.map((i) => i.url);
+  if (slides.length === 0 && videos.length === 0 && ogImage) slides.push(ogImage);
 
   if (downloads.length === 0) return null;
 
