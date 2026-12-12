@@ -9,7 +9,11 @@ import 'package:zavedown/services/providers/mediafire.dart';
 const _filePage = '''
 <div class="download_link" id="download_link">
 <a class="input popsok" aria-label="Download file" href="//www.mediafire.com/file/abc123/File.zip/file?dkey=0ph5&amp;r=481"
-target="_download481" id="downloadButton" rel="nofollow">Download in a new tab (23.76MB)</a>
+target="_download481"
+onclick="setTimeout(() => {if (typeof window.InfMediafireMobileFunc === 'function') window.InfMediafireMobileFunc();}, 1000)"
+ id="downloadButton" rel="nofollow">
+Download in a new tab (23.76MB)
+</a>
 </div>
 ''';
 

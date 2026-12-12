@@ -145,10 +145,19 @@ class MediaFireProvider implements DownloadProvider {
     return (title == null || title.isEmpty) ? 'mediafire' : title;
   }
 
+  /// URL perantara dari `#downloadButton`.
+  ///
+  /// Tidak bisa satu regex `<a[^>]*id="downloadButton"`: atribut `onclick`
+  /// MediaFire berisi panah `=>`, jadi kelas `[^>]` berhenti sebelum `id`.
+  /// Cari posisi id, mundur ke awal tag, lalu ambil href di antaranya.
   static String? downloadHref(String html) {
-    final tag = RegExp(r'<a[^>]*id="downloadButton"[^>]*>').firstMatch(html)?.group(0);
-    if (tag == null) return null;
-    final href = RegExp(r'href="([^"]+)"').firstMatch(tag)?.group(1);
+    final idAt = html.indexOf('id="downloadButton"');
+    if (idAt < 0) return null;
+    final tagStart = html.lastIndexOf('<a', idAt);
+    if (tagStart < 0) return null;
+    final href = RegExp(r'href="([^"]+)"')
+        .firstMatch(html.substring(tagStart, idAt))
+        ?.group(1);
     if (href == null) return null;
     final clean = href.replaceAll('&amp;', '&');
     if (clean.startsWith('//')) return 'https:$clean';
